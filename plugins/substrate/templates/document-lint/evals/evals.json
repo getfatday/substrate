@@ -1,0 +1,23 @@
+{
+  "skill_name": "document-lint",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Several standup notes under notes/ have no type, and some changelog entries are missing their summary. Can you check the repository for files like that and fix them?",
+      "expected_output": "Runs `python3 .substrate/substrate check`, stubs the missing `## Summary` sections with a TODO, names the untyped standup notes that share one shape, and suggests /substrate:define for them instead of typing them itself.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "Run a full document lint. I want to see everything: kind problems, missing links, orphans, supersession, the works.",
+      "expected_output": "Runs checks 1 to 5 and the supersession scan, links plain-text people to their files, writes a person file for someone who has none and adds it to People/index.md, adds orphaned files to an index, reports broken links and stale inferred markers, and ends with the Fixed and Needs Review report.",
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "Can you check the owner fields for people who should be linked? I think they are all plain-text names.",
+      "expected_output": "Checks only the people fields. Rewrites each plain name as a markdown link to its person file, splits a comma-separated value into a YAML list of links, writes the missing person files and lists them in People/index.md.",
+      "files": []
+    }
+  ]
+}

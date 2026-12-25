@@ -1,0 +1,14 @@
+{
+  "name": "substrate",
+  "description": "Marketplace for the Substrate Claude Code plugin.",
+  "owner": {
+    "name": "getfatday"
+  },
+  "plugins": [
+    {
+      "name": "substrate",
+      "source": "./plugins/substrate",
+      "description": "The Substrate plugin for Claude Code."
+    }
+  ]
+}

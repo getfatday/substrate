@@ -1,0 +1,58 @@
+Follow `.substrate/library/workflow.claude-code/skills/workflow/playbooks/multi-phase-plan.md`, which writes this file. The steps below hold the file to its kind.
+
+# Create a plan
+
+A multi-phase plan: what changes, its PRs in landing order with their boxes, and what stays unproven.
+
+1. Name the file: `docs/plans/<slug>.md` by default, or wherever the repository keeps its plans. No collection binds it, so it may sit anywhere, outside the repository too.
+2. Write it from this template. Replace every `<...>` and keep the quotes around it. Add an optional field only when you have its value.
+
+   ```markdown
+   ---
+   status: draft
+   ---
+
+   # <The change, in a few words>
+
+   ## What changes
+
+   <What the plan changes and why, in a few sentences. Name what stays as it is.>
+
+   ## Landing order and dependencies
+
+   <The PR ids in landing order. Say which PRs are independent and branch from trunk, which wait for which, and the files each may touch.>
+
+   ## PR <id>: <subject>
+
+   - [ ] Depends on: <the PR ids it waits for, or trunk>
+   - [ ] Files: <the files it may touch>
+   - [ ] Change: <the one change it builds>
+   - [ ] Result: <what you see once it lands>
+   - [ ] Unit: <the tests it adds and what each asserts>
+   - [ ] Live: <the real surface it drives, a concrete scenario and the pass predicate>
+   - [ ] Perf: <the metric, the probe, the trunk baseline measured first, and the number that fails>
+
+   <Write one such section per PR, in landing order. Say in its Change box when the PR changes an interaction and waits for the operator's review before merge.>
+
+   ## What stays unproven
+
+   <What no box above proves, and why.>
+   ```
+
+3. Run `python3 .substrate/substrate check --as plan <file>` and fix each line it prints.
+
+## Fields
+
+| field | required | value | holds |
+|---|---|---|---|
+| status | yes | one of `draft`, `approved`, `in-progress`, `done` | Where the plan stands. Starts at `draft`. Change it only through `transition.md`. |
+| approved-by | no | text | Who gave the go to execute it. |
+| approved-on | no | a date, YYYY-MM-DD | The day of the go. |
+
+## Sections
+
+| section | required | holds |
+|---|---|---|
+| What changes | yes | What the plan changes and why, and what stays as it is. |
+| Landing order and dependencies | yes | The PR ids in landing order, which branch from trunk, which wait for which. |
+| What stays unproven | yes | What no box proves, and why. |

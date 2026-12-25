@@ -1,0 +1,56 @@
+---
+name: plan
+description: "A multi-phase plan: what changes, its PRs in landing order with their boxes, and what stays unproven."
+rules: [field-required, field-type, field-unknown, section-required, status-transition]
+triggers: ["plan"]
+---
+
+# Plan
+
+A plan is the file multi-phase-plan step 3 writes from `skills/workflow/templates/plan.md` before any PR starts. Each PR is a `## PR <id>: <subject>` section of boxes: Depends on, Files, Change, Result, Unit, Live and Perf. Session pickup reads its `status` and its unchecked boxes as the work still pending. No collection binds a plan (D89): the playbook checks the file it wrote by name, wherever it sits. figure-it-out's phase list is not a plan; it stays in its decision log (D88). The status only moves forward (D98): a plan that changes after its go is a new plan file.
+
+No collection binds a file of this kind, so `check` alone reads none: `python3 .substrate/substrate check --as plan <file>` checks one, wherever it is. To work on one, read the operation beside this file:
+
+- Create one: `plan/create.md`
+- Edit one: `plan/edit.md`
+- Change its status: `plan/transition.md`
+
+## Fields
+
+| name | type | required | values |
+|---|---|---|---|
+| status | enum | yes | draft, approved, in-progress, done |
+| approved-by | string | no | |
+| approved-on | date | no | |
+
+## Sections
+
+| heading | required |
+|---|---|
+| What changes | yes |
+| Landing order and dependencies | yes |
+| What stays unproven | yes |
+
+## Lifecycle
+
+`status` moves only along these rows. A row with no `from` is where a new plan starts.
+
+| from | to |
+|---|---|
+| | draft |
+| draft | approved |
+| approved | in-progress |
+| in-progress | done |
+
+## Hooks
+
+| from | to | hook | does | skill | message |
+|---|---|---|---|---|---|
+| draft | approved | guard | `approved-by` and `approved-on` are set | | Execution starts on the operator's explicit go: set approved-by and approved-on first. |
+| in-progress | done | guard | every box of every PR is checked | skills/principle-prove-it-works/SKILL.md | |
+
+## Scoped
+
+| operation | runs | why |
+|---|---|---|
+| transition to done | skills/principle-sequence-verifiable-units/SKILL.md | each PR ends in a check before the plan is done |

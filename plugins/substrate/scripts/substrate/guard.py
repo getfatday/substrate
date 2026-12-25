@@ -1,0 +1,255 @@
+"""`python3 .substrate/substrate guard`: the PreToolUse hook a host runs on Edit, Write and MultiEdit.
+
+Claude Code sends the tool call as JSON on stdin. The guard works out the text the file would hold
+once the tool runs, and refuses the call when that text breaks the file's kind in a way the file
+did not break before, or leaves broken a part of the file the call changes:
+
+    status-transition   the status moved further than one move of the kind's lifecycle, or a new
+                        file starts in a state that is no start. An edit is one step, so the guard
+                        refuses a move that skips a state; `check`, which sees two versions, cannot.
+    kind-change         the discriminator names one kind before the call and another after it. A
+                        retype swaps the lifecycle that governs the file, so it is never one edit.
+    kind-unknown        the discriminator names no registered kind, and did not name it before.
+    field-required, field-type, field-unknown, section-required, a frontmatter that no longer parses
+                        each one the edit introduces, and each one the file had already in a part
+                        the edit changes, the frontmatter or the body, unless the edit fixes one
+                        of those. So an unrelated edit to a broken part is refused, and a broken
+                        file can still be fixed one edit at a time.
+
+It reads the kinds from the host's manifest at each call, so every lifecycle a kind declares is
+guarded with nothing to regenerate. Links and bundle paths wait for `check`: an agent often writes
+the file a link names after the link.
+
+The verdict follows Claude Code's hook contract. A refusal is JSON on stdout,
+`hookSpecificOutput.permissionDecision: deny` with the reason Claude reads, and exit 0. Anything
+else is silence and exit 0, which decides nothing, so the call goes on to the permission check.
+The guard's own failure is a traceback on stderr and exit 1: Claude Code reports a failed hook and
+lets the call through. A guard bug never blocks an edit, and a verdict never depends on an exit
+code. The settings entry ends in `|| exit 1` because Python exits 2 when it cannot open the checker,
+and a hook's exit 2 would read as a refusal.
+"""
+from __future__ import annotations
+
+import json
+import traceback
+from collections import deque
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TextIO
+
+from . import bind, index, parse, routes, validate
+from .model import BUILTIN, MANIFEST, Instance, Kind, Lifecycle, Role, Violation
+
+TOOLS = ("Edit", "Write", "MultiEdit")
+# The rules that read one file alone, by the part of the file each reads: the frontmatter, then the
+# body. status-transition is replaced by the one-step rule below.
+PARTS = (("field-required", "field-type", "field-unknown"), ("section-required",))
+CHEAP = tuple(rule for part in PARTS for rule in part)
+
+
+@dataclass(frozen=True)
+class Call:
+    """What a file tool would do to one file."""
+
+    path: Path  # absolute
+    before: str | None  # the text now; None when the file does not exist
+    after: str  # the text once the tool runs
+
+
+def _replace(text: str, old: str, new: str, every: bool) -> str | None:
+    """`text` with the edit applied as the Edit tool applies it, or None when the tool would refuse it."""
+    count = text.count(old) if old else 0
+    if count == 0 or (count > 1 and not every):
+        return None
+    return text.replace(old, new) if every else text.replace(old, new, 1)
+
+
+def call(payload: object) -> Call | None:
+    """The call the guard judges, or None: another tool, a file that is not markdown, or an edit the tool would refuse."""
+    if not isinstance(payload, dict) or payload.get("tool_name") not in TOOLS:
+        return None
+    args = payload.get("tool_input")
+    path = args.get("file_path") if isinstance(args, dict) else None
+    if not isinstance(path, str) or not path.endswith(".md"):
+        return None
+    file = Path(path)
+    before = file.read_text(encoding="utf-8") if file.is_file() else None
+    if payload["tool_name"] == "Write":
+        content = args.get("content")
+        return Call(file, before, content) if isinstance(content, str) else None
+    edits = args.get("edits") if payload["tool_name"] == "MultiEdit" else [args]
+    text = before
+    for e in edits if isinstance(edits, list) else []:
+        old, new = e.get("old_string"), e.get("new_string")
+        if not (isinstance(old, str) and isinstance(new, str)):
+            return None
+        if text is None:  # the Edit tool creates a missing file from an empty old_string
+            text = new if old == "" else None
+        else:
+            text = _replace(text, old, new, e.get("replace_all") is True)
+        if text is None:
+            return None
+    return Call(file, before, text) if text is not None and edits else None
+
+
+def _checked(rel: str, root: Path, manifest) -> bool:
+    """Whether `check` reads the file as an instance, as bind.walk and bind.scan decide."""
+    folders = [rel[: i + 1] for i, ch in enumerate(rel) if ch == "/"]
+    if ".git/" in folders or any(bind.glob_regex(g).fullmatch(p) for g in manifest.ignore for p in [*folders, rel]):
+        return False
+    ops = bind.operations(bind.display(manifest.path, root), [(n, bind.display(p, root)) for n, p in manifest.kinds.items()])
+    if folders and folders[-1] in ops:
+        return False
+    definitions = {manifest.path, index.path(manifest), routes.path(manifest), *manifest.kinds.values()}
+    return (root / rel).resolve() not in {p.resolve() for p in definitions}
+
+
+def _document(text: str | None) -> parse.Document | parse.ParseError | None:
+    if text is None:
+        return None
+    try:
+        return parse.parse_document(text)
+    except parse.ParseError as e:
+        return e
+
+
+def _instance(rel: str, root: Path, kind: Kind, doc: parse.Document | parse.ParseError | None) -> Instance | parse.ParseError | None:
+    if not isinstance(doc, parse.Document):
+        return doc
+    try:
+        return bind.instance(root / rel, root, kind, doc)
+    except parse.ParseError as e:
+        return e
+
+
+def _path(life: Lifecycle, start: str, goal: str) -> list[str]:
+    """The states after `start` on a shortest chain of moves to `goal`, or [] when none leads there."""
+    seen, todo = {start: [start]}, deque([start])
+    while todo:
+        state = todo.popleft()
+        for to in life.next(state):
+            if to not in seen:
+                seen[to] = seen[state] + [to]
+                todo.append(to)
+    return seen.get(goal, [start])[1:]
+
+
+def _states(states: tuple[str, ...]) -> str:
+    return " or ".join(f"`{s}`" for s in states)
+
+
+def step(rel: str, kind: Kind, before: Instance | None, after: Instance) -> Violation | None:
+    """The status moved further than one move of the lifecycle, or a new file starts outside its starts."""
+    life = kind.lifecycle
+    values = kind.field(life.field).values if life else ()
+    now = after.fields.get(life.field) if life else None
+    if now not in values:
+        return None  # no state, or one field-type reports
+    if before is None:
+        if now in life.starts:
+            return None
+        return Violation(rel, "status-transition", f"a new {kind.name} starts as {_states(life.starts)}, and this one starts as `{now}`", f"write it as {_states(life.starts)}, then move `{life.field}` one step at a time")
+    was = before.fields.get(life.field)
+    if was not in values or now == was or now in life.next(was):
+        return None
+    onward = life.next(was)
+    rule = f"the {kind.name} lifecycle moves `{was}` only to {_states(onward)}" if onward else f"`{was}` is final in the {kind.name} lifecycle"
+    message = f"`{life.field}` changes from `{was}` to `{now}` in one edit, and {rule}"
+    chain = _path(life, was, now)
+    if chain:
+        hint = f"move it one step at a time: set `{life.field}` to `{chain[0]}` first"
+    elif onward:
+        hint = f"set `{life.field}` back to `{was}`, or move it to {_states(onward)}"
+    else:
+        hint = f"set `{life.field}` back to `{was}`; `{was}` is final"
+    return Violation(rel, "status-transition", message, hint)
+
+
+def _context(root: Path, manifest, kinds: dict[str, Kind], kind: Kind, inst: Instance) -> validate.Context:
+    """The context the cheap rules read. Only an overlay reads other files, through its `extends` link."""
+    others: list[Instance] = []
+    if kind.role is Role.OVERLAY:
+        skip = {manifest.path, index.path(manifest), routes.path(manifest)} | set(manifest.kinds.values())
+        others = [i for i in bind.scan(root, manifest, kinds, skip)[0] if i.path != inst.path]
+    return validate.Context.of({**BUILTIN, **kinds}, [inst, *others], manifest.discriminator)
+
+
+def _broken(inst: Instance, kind: Kind, ctx: validate.Context) -> set[Violation]:
+    return {v for rule in CHEAP if rule in kind.rules for v in validate.RULES[rule](inst, kind, ctx)}
+
+
+def _kept(had: set[Violation], now: set[Violation], before: str, after: str) -> set[Violation]:
+    """What the file had broken already in a part the call changes, when the call fixes none of it there."""
+    changed = [b != a for b, a in zip(parse.split_frontmatter(before)[:2], parse.split_frontmatter(after)[:2])]
+    out: set[Violation] = set()
+    for part, rules in zip(changed, PARTS):
+        old = {v for v in had if v.rule_id in rules}
+        if part and old <= now:
+            out |= old
+    return out
+
+
+def _named(doc: parse.Document | parse.ParseError | None, discriminator: str) -> str | None:
+    """The kind the file's frontmatter names, if it names one."""
+    value = (doc.frontmatter or {}).get(discriminator) if isinstance(doc, parse.Document) else None
+    return None if value is None else str(value)
+
+
+def verdict(root: Path, call: Call) -> list[Violation]:
+    """What the call would break in its file that the file did not break before. Empty allows it."""
+    root = root.resolve()
+    try:
+        rel = call.path.resolve().relative_to(root).as_posix()
+    except ValueError:
+        return []
+    path = root / ".substrate" / "manifest.md"
+    manifest = bind.load_manifest(path, root)[0] if path.is_file() else None
+    if manifest is None or not _checked(rel, root, manifest):
+        return []
+    kinds, _, _ = bind.load_kinds(manifest, root)
+    after, before = _document(call.after), _document(call.before)
+    key = manifest.discriminator
+    was, now = _named(before, key), _named(after, key)
+    if was is not None and now is not None and was != now:
+        return [Violation(rel, "kind-change", f"`{key}` changes from `{was}` to `{now}`, which swaps the kind that governs the file", f"set `{key}` back to `{was}`, or write the file anew as a `{now}` where that kind keeps its files")]
+    frontmatter = next((d.frontmatter for d in (after, before) if isinstance(d, parse.Document)), None)
+    collections = [(bind.glob_regex(c.glob), c) for c in manifest.collections]
+    binding = bind.bind(rel, frontmatter, manifest.discriminator, collections)
+    kind = binding and {**BUILTIN, **kinds}.get(binding.kind)
+    if kind is None and binding is not None and binding.collection is None and now is not None and now != was:
+        return [Violation(rel, "kind-unknown", f"`{key}: {now}` names no registered kind", f"define `{now}` first, or fix `{key}`")]
+    if kind is None or kind is MANIFEST:
+        return []
+    new, old = _instance(rel, root, kind, after), _instance(rel, root, kind, before)
+    if isinstance(new, parse.ParseError):
+        if isinstance(old, parse.ParseError):
+            return []
+        return [Violation(rel, bind.PARSE_RULES[type(new)], str(new), bind.PARSE_HINTS[type(new)])]
+    found = _broken(new, kind, _context(root, manifest, kinds, kind, new))
+    if isinstance(old, Instance):
+        had = _broken(old, kind, _context(root, manifest, kinds, kind, old))
+        found = (found - had) | _kept(had, found, call.before, call.after)
+    moved = step(rel, kind, old if isinstance(old, Instance) else None, new) if "status-transition" in kind.rules else None
+    if moved is not None and not isinstance(old, parse.ParseError):
+        found.add(moved)
+    return sorted(found)
+
+
+def deny(violations: list[Violation]) -> dict:
+    """The PreToolUse output that refuses the call, with the reason Claude reads."""
+    lines = [f"{v.file}: {v.rule_id}: {v.message}. Fix: {v.fix_hint}." for v in violations]
+    reason = "\n".join(["Substrate's guard refused this edit, since it breaks the file's kind:", *lines])
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}
+
+
+def main(root: Path, stdin: TextIO, stdout: TextIO, stderr: TextIO) -> int:
+    """Read a hook payload, and print a refusal when the call breaks its file. Exit 1 only on the guard's own failure."""
+    try:
+        c = call(json.load(stdin))
+        found = verdict(root, c) if c else []
+    except Exception:
+        stderr.write("substrate guard: the guard failed, so the edit goes ahead unchecked.\n" + traceback.format_exc())
+        return 1
+    if found:
+        stdout.write(json.dumps(deny(found)) + "\n")
+    return 0

@@ -1,0 +1,17 @@
+{
+  "name": "eval-result",
+  "description": "An eval's preregistration, frozen before the first run: the variants, tasks, cells, checks, exclusion rule and promote threshold.",
+  "purpose": "The Eval playbook's step 1 writes it from `skills/workflow/templates/eval-result.md`, in a folder no candidate sees. Its only rule is `section-required` (D95): written from the template, it catches a preregistration that drops a part. It has no lifecycle and no freeze rule (D94); the template's first line asks for a deviation as a new dated section at the end. No collection binds it (D89).",
+  "writer": "skills/workflow/playbooks/eval.md",
+  "template": "skills/workflow/templates/eval-result.md",
+  "naming": "the operator's own folder for the eval, outside the repository and out of every candidate's sight",
+  "sections": [
+    {"heading": "Variants", "required": true, "about": "The variant and the unmodified control arm, each by file and hash."},
+    {"heading": "Tasks", "required": true, "about": "Each task with its organic prompt."},
+    {"heading": "Cells", "required": true, "about": "The task and model cells, and the trials per cell."},
+    {"heading": "Deterministic checks", "required": true, "about": "Each behavioral check, how it runs, and what passes."},
+    {"heading": "Rubric", "about": "The criteria a judge scores, only for subjective dimensions."},
+    {"heading": "Exclusion rule", "required": true, "about": "Which runs are dropped and why."},
+    {"heading": "Promote threshold", "required": true, "about": "The result that promotes, trims or rejects the variant."}
+  ]
+}

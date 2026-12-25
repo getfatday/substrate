@@ -1,0 +1,39 @@
+# Substrate's check in CI: every commit a push or pull request adds must pass the host's own
+# checker, each against its parent, as the pre-commit hook checks it. A clone where the hook is
+# off, or a commit made with --no-verify, is caught here. Each commit is checked by the checker
+# it holds; one from before Substrate was materialized is skipped.
+name: substrate-check
+on:
+  push:
+  pull_request:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: substrate check, each commit against its parent
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          head=$(git rev-parse HEAD)
+          commits=""
+          if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            commits=$(git rev-list --reverse "$BASE..$head")
+          fi
+          status=0
+          for commit in $commits; do
+            git checkout -q "$commit"
+            if [ -f .substrate/substrate/__main__.py ]; then
+              echo "check $(git log -1 --format='%h %s')"
+              python3 .substrate/substrate check --base "$commit~1" || status=1
+            fi
+          done
+          git checkout -q "$head"
+          echo "check the tree at $(git log -1 --format='%h %s')"
+          python3 .substrate/substrate check || status=1
+          exit $status

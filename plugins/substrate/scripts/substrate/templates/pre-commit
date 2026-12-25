@@ -1,0 +1,23 @@
+#!/bin/sh
+# Substrate's pre-commit check: refuse a commit whose staged files break their kinds.
+#
+# git runs this file once core.hooksPath names its folder. The SessionStart hook in
+# .claude/settings.json sets that in each clone, unless the host runs its own hooks.
+# It checks what the commit records, the index, against HEAD, so each commit is one step of
+# every lifecycle. Exit 1 from the checker is a verdict and refuses the commit. Any other
+# failure lets it through with a note, as the edit-time guard does: CI checks it again.
+here=$(dirname "$0")
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "substrate: python3 is not on PATH, so this commit is not checked" >&2
+  exit 0
+fi
+python3 "$here/../substrate" check --staged --root "$here/../.."
+status=$?
+if [ "$status" -eq 1 ]; then
+  echo "substrate: the commit is refused. Fix the files above, stage them, and commit again, or skip the check for this one commit with \`git commit --no-verify\`." >&2
+  exit 1
+fi
+if [ "$status" -ne 0 ]; then
+  echo "substrate: the check could not run (exit $status), so this commit is not checked" >&2
+fi
+exit 0

@@ -1,0 +1,682 @@
+"""`python3 -m scripts.substrate.proposals propose|show|confirm ROOT [--draft ID]`
+
+The map skill's three steps (skills/map/SKILL.md): map a host's markdown files into proposed
+kinds, let the owner correct the draft, and write the kinds only once the owner says yes.
+
+    propose   map the host (map_probe.py) and write the draft, `.substrate/proposals.json`
+    show      read the draft back, work out what it binds, and print it as a table
+    confirm   write the draft's kinds, if ID is the draft show last printed
+
+The draft holds only what the owner decides: one row per glob, with a kind name, a one-line
+description and, optionally, the required keys and sections. Rows bind as the manifest's
+Collections do: a file belongs to the first row whose glob matches it. Two rows with one name
+are one kind with two globs. `show` derives everything else from the host's files: each row's
+files, the fields and sections a new kind would declare, and every violation `check` would
+report once the kinds exist. It writes that view to `.substrate/proposals.md`, so the
+confirmation step can be read in full.
+
+`propose` and `show` write only those two files. `confirm` is the only step that writes a kind.
+It materializes Substrate when the host lacks it, adds the draft's ignore globs to the manifest,
+binds a row named after a kind the host already has (Substrate's `skill`, say) to that kind, and
+writes each new kind with define's generator (define.py) from answers it keeps at
+`.substrate/kinds/<name>/answers.json`. A re-run changes nothing.
+"""
+from __future__ import annotations
+
+import argparse
+import collections
+import dataclasses
+import datetime
+import hashlib
+import json
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import bind, define, index, map_probe, materialize, parse, validate
+from .model import BUILTIN, Collection, Kind, Manifest, Violation
+
+SUBSTRATE = Path(__file__).resolve().parents[2]
+LIBRARY = SUBSTRATE / "library" / "kinds"
+DRAFT = ".substrate/proposals.json"
+VIEW = ".substrate/proposals.md"
+MANIFEST = ".substrate/manifest.md"
+DISCRIMINATOR = "type"  # a starter manifest's discriminator
+CORE_SHARE = map_probe.CORE_SHARE  # required keys need frontmatter in this share of the files
+EXAMPLES = 3
+SHOWN = 2  # examples per row in the printed table
+
+
+class DraftError(Exception):
+    """The draft or the host cannot be used. Nothing was written."""
+
+
+@dataclass(frozen=True)
+class Row:
+    """One line of the draft, as the owner edits it."""
+
+    name: str
+    glob: str
+    description: str
+    anchor: str = "owner"  # how map_probe found the glob, or `owner` for a row the owner added
+    required: tuple[str, ...] | None = None  # the owner's required keys; None derives them
+    sections: tuple[str, ...] | None = None  # the owner's required sections; None derives them
+
+    def data(self) -> dict:
+        out = {"name": self.name, "glob": self.glob, "description": self.description, "anchor": self.anchor}
+        if self.required is not None:
+            out["required"] = list(self.required)
+        if self.sections is not None:
+            out["sections"] = list(self.sections)
+        return out
+
+
+@dataclass(frozen=True)
+class Draft:
+    rows: tuple[Row, ...]
+    ignore: tuple[str, ...]  # globs no kind binds, added to the manifest's ignore on confirm
+
+    @property
+    def id(self) -> str:
+        """Names exactly this draft: what the owner sees in show and says yes to in confirm."""
+        canon = json.dumps({"ignore": list(self.ignore), "kinds": [r.data() for r in self.rows]}, sort_keys=True)
+        return hashlib.sha256(canon.encode()).hexdigest()[:8]
+
+    def text(self) -> str:
+        """The file: one row per line, so an edit or a diff touches one line."""
+        rows = ",\n".join("    " + json.dumps(r.data(), ensure_ascii=False) for r in self.rows)
+        head = {
+            "about": "Proposed kinds from substrate map. Edit kinds and ignore, then run show. "
+                     "A file belongs to the first row whose glob matches it. Nothing is written until confirm.",
+            "draft": self.id,
+            "ignore": list(self.ignore),
+        }
+        inner = ",\n".join(f"  {json.dumps(k)}: {json.dumps(v, ensure_ascii=False)}" for k, v in head.items())
+        return "{\n" + inner + ',\n  "kinds": [\n' + rows + "\n  ]\n}\n"
+
+
+def _strings(value: object, where: str) -> tuple[str, ...]:
+    if not isinstance(value, list) or not all(isinstance(x, str) and x.strip() for x in value):
+        raise DraftError(f"{where} must be a list of text")
+    return tuple(value)
+
+
+def parse_draft(data: object) -> Draft:
+    """Parse the draft file's JSON at the boundary. Raises DraftError naming the bad key."""
+    if not isinstance(data, dict) or not isinstance(data.get("kinds"), list):
+        raise DraftError("the draft needs a `kinds` list")
+    unknown = sorted(set(data) - {"about", "draft", "ignore", "kinds"})
+    if unknown:
+        raise DraftError(f"the draft has an unknown key `{unknown[0]}`")
+    rows = []
+    for i, row in enumerate(data["kinds"], 1):
+        where = f"kinds row {i}"
+        if not isinstance(row, dict):
+            raise DraftError(f"{where} must be an object")
+        extra = sorted(set(row) - {"name", "glob", "description", "anchor", "required", "sections"})
+        if extra:
+            raise DraftError(f"{where} has an unknown key `{extra[0]}`; the keys are name, glob, description, anchor, required, sections")
+        for key in ("name", "glob", "description"):
+            if not isinstance(row.get(key), str) or not row[key].strip():
+                raise DraftError(f"{where} needs `{key}`, as text")
+        rows.append(Row(
+            row["name"].strip(), row["glob"].strip(), " ".join(row["description"].split()), str(row.get("anchor", "owner")),
+            _strings(row["required"], f"{where}.required") if "required" in row else None,
+            _strings(row["sections"], f"{where}.sections") if "sections" in row else None,
+        ))
+    return Draft(tuple(rows), _strings(data.get("ignore", []), "ignore") if data.get("ignore") else ())
+
+
+def read_draft(root: Path) -> Draft:
+    path = root / DRAFT
+    if not path.is_file():
+        raise DraftError(f"no draft at {DRAFT}; run propose first")
+    try:
+        return parse_draft(json.loads(path.read_text(encoding="utf-8")))
+    except ValueError as e:
+        raise DraftError(f"{DRAFT} is not JSON: {e}") from None
+
+
+# --- propose ---------------------------------------------------------------------------------
+
+def _valid(name: str) -> str:
+    """map_probe's suggestion as a name define accepts: kebab case, starting with a letter."""
+    name = map_probe.slug(name) or "file"
+    if not name[0].isalpha():
+        name = "file-" + name
+    return name + "-file" if name in BUILTIN else name
+
+
+def _suffix(glob: str) -> str:
+    """A word that tells a proposal from another of the same name: its basename, else its folder."""
+    words = [s for s in glob.split("/") if s and "*" not in s]
+    last = glob.rsplit("/", 1)[-1]
+    word = map_probe.stem(last) if "*" not in last else (words[-1] if words else "file")
+    return _valid(map_probe.singular(word))
+
+
+def _names(proposals: tuple[map_probe.Proposal, ...]) -> list[str]:
+    """One name per proposal. map_probe's names repeat across proposals, and a repeated name in
+    the draft would merge them. An unprefixed proposal keeps the name before a prefixed one, and
+    a larger one before a smaller; each other gets its basename or folder as a suffix."""
+    base = [_valid(p.kind_name) for p in proposals]
+    keeper: dict[str, int] = {}
+    for i in sorted(range(len(proposals)), key=lambda i: ("prefix" in proposals[i].signals, -len(proposals[i].members), i)):
+        keeper.setdefault(base[i], i)
+    taken, out = set(keeper), []
+    for i, p in enumerate(proposals):
+        name = base[i]
+        if keeper[name] != i:
+            word = _suffix(p.glob)
+            name = f"{name}-{word}" if word != name else f"{name}-md"
+            n, candidate = 2, name
+            while candidate in taken:
+                candidate, n = f"{name}-{n}", n + 1
+            name = candidate
+        taken.add(name)
+        out.append(name)
+    return out
+
+
+def _ignore_globs(ignored: dict[str, str]) -> tuple[str, ...]:
+    """The globs that drop what map_probe ignored: each folder pattern that matched, and each schema file."""
+    out = []
+    for path, reason in ignored.items():
+        if reason == "declared schema":
+            out.append(path)
+            continue
+        for segment in path.split("/")[:-1]:
+            pattern = next((p for p in map_probe.IGNORE.get(reason, ()) if map_probe.fnmatch.fnmatchcase(segment, p)), None)
+            if pattern:
+                out.append(f"**/{pattern}/**")
+                break
+    return tuple(dict.fromkeys(out))
+
+
+def draft_from_map(root: Path) -> Draft:
+    result = map_probe.map_repo(str(root))
+    names = _names(result.proposals)
+    rows = tuple(Row(n, p.glob, f"The files that match `{p.glob}`.", p.signals["anchor"]) for n, p in zip(names, result.proposals))
+    return Draft(rows, _ignore_globs(result.ignored))
+
+
+# --- show: what the draft binds, and what check would say -----------------------------------
+
+@dataclass(frozen=True)
+class Planned:
+    """One kind as confirm would write it."""
+
+    name: str
+    rows: tuple[int, ...]  # indexes into the draft's rows, in order
+    globs: tuple[str, ...]
+    existing: str | None  # "Substrate's" or "this host's" when the kind exists; None when define writes it
+    kind: Kind | None  # None when its answers cannot make a kind
+    answers: dict | None  # define's answers, for a new kind
+
+
+@dataclass(frozen=True)
+class Survey:
+    draft: Draft
+    files: int  # markdown files under the root, outside the host's own ignore list
+    members: tuple[tuple[str, ...], ...]  # per row
+    planned: tuple[Planned, ...]
+    ignored: tuple[str, ...]  # files the draft's ignore drops
+    taken: tuple[str, ...]  # files a collection the host already has binds
+    unmapped: tuple[str, ...]  # files no row binds
+    violations: tuple[Violation, ...]  # what check would report once the kinds exist
+    problems: tuple[str, ...]  # what stops confirm
+
+    def kind_of(self, row: int) -> Planned:
+        return next(p for p in self.planned if row in p.rows)
+
+    def failing(self, p: Planned) -> dict[str, list[Violation]]:
+        files = {m for r in p.rows for m in self.members[r]}
+        out: dict[str, list[Violation]] = collections.defaultdict(list)
+        for v in self.violations:
+            if v.file in files:
+                out[v.file].append(v)
+        return out
+
+
+@dataclass(frozen=True)
+class Host:
+    manifest: Manifest  # the host's manifest, or the starter a first confirm writes
+    kinds: dict[str, Kind]  # the kinds it registers, flattened
+    definitions: list  # their definition files, read as instances
+
+
+def load_host(root: Path) -> Host:
+    """The host's manifest and kinds, or Substrate's library kinds when the host has neither."""
+    path = root / MANIFEST
+    if path.is_file():
+        manifest, found = bind.load_manifest(path, root)
+        if manifest is None:
+            raise DraftError("the manifest does not load: " + "; ".join(f"{v.file}: {v.message}" for v in found))
+    else:
+        files = {p.stem: p.resolve() for p in sorted(LIBRARY.glob("*.md")) if p.stem != "kind"}
+        manifest = Manifest(path, DISCRIMINATOR, (), (), files)
+    kinds, definitions, broken = bind.load_kinds(manifest, root)
+    if broken:
+        raise DraftError("a kind does not load: " + "; ".join(f"{v.file}: {v.message}" for v in broken))
+    return Host(manifest, kinds, definitions)
+
+
+def _ignored(path: str, rxs: list[re.Pattern[str]]) -> bool:
+    """Whether bind.walk skips the path, through the file itself or a folder above it."""
+    parts = path.split("/")
+    return any(rx.fullmatch(path) for rx in rxs) or any(rx.fullmatch("/".join(parts[:i]) + "/") for rx in rxs for i in range(1, len(parts)))
+
+
+def _type_of(value: object) -> str:
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, int):
+        return "number"
+    if isinstance(value, datetime.date):
+        return "date"
+    if isinstance(value, list):
+        return "list"
+    if isinstance(value, dict):
+        return "mapping"
+    return "string"
+
+
+def derive(name: str, rows: list[Row], docs: dict[str, parse.Document | None], discriminator: str) -> dict:
+    """define's answers for a new kind, from the files it binds and the owner's overrides.
+
+    A field per frontmatter key, typed by the value most files hold. A key is required when
+    every file with frontmatter has it, and at least CORE_SHARE of the files have frontmatter,
+    as map_probe's required-key core is. A section is required when every readable file has it.
+    """
+    readable = [d for d in docs.values() if d is not None]
+    with_fm = [d.frontmatter for d in readable if d.frontmatter is not None]
+    counts: collections.Counter[str] = collections.Counter()  # files that hold the key
+    filled: collections.Counter[str] = collections.Counter()  # files that give it a value
+    types: dict[str, collections.Counter[str]] = collections.defaultdict(collections.Counter)
+    for fm in with_fm:
+        for key, value in fm.items():
+            if key == discriminator:
+                continue
+            counts[key] += 1
+            empty = value in ("", [])
+            filled[key] += not empty
+            types[key][_type_of(value)] += not empty  # an empty value still names a type, for a key never filled
+    core = {k for k, n in filled.items() if n == len(with_fm)} if with_fm and len(with_fm) >= CORE_SHARE * len(docs) else set()
+    own = next((r for r in rows if r.required is not None), None)
+    required = set(own.required) if own else core
+    fields = []
+    for key in sorted(set(counts) | required, key=lambda k: (k not in required, -counts[k], k)):
+        type_ = max(types[key], key=lambda t: (types[key][t], t == "string")) if types[key] else "string"
+        fields.append({"name": key, "type": type_, "required": key in required, "about": f"In {counts[key]} of {len(docs)} files."})
+    sections = None
+    own = next((r for r in rows if r.sections is not None), None)
+    if own:
+        sections = list(own.sections)
+    elif len(readable) >= map_probe.MIN_MEMBERS:
+        shared = set.intersection(*(set(d.sections) for d in readable))
+        sections = [s for s in readable[0].sections if s in shared and _kept(s)]
+    answers = {"name": name, "description": rows[0].description, "files": [r.glob for r in rows], "fields": fields}
+    if sections:
+        answers["sections"] = [{"heading": s, "required": True, "about": f"In every {name} file the map read."} for s in dict.fromkeys(sections)]
+    return answers
+
+
+def _kept(heading: str) -> bool:
+    """Whether define can write this heading: it refuses one that holds `|`."""
+    return "|" not in heading
+
+
+def _problem_rows(draft: Draft) -> list[str]:
+    out = []
+    seen: dict[str, str] = {}
+    for i, r in enumerate(draft.rows, 1):
+        for s in r.sections or ():
+            if not _kept(s):
+                out.append(f"row {i}: section `{s}` cannot be required: define refuses a heading that holds `|`")
+        if not bind.NAME.fullmatch(r.name):
+            out.append(f"row {i}: `{r.name}` is not a kind name; use kebab case that starts with a letter, such as runbook")
+        elif r.name in BUILTIN:
+            out.append(f"row {i}: `{r.name}` is built in; pick another name")
+        try:
+            bind.glob_regex(r.glob)
+        except ValueError as e:
+            out.append(f"row {i}: {e}")
+        if "|" in r.description or "\n" in r.description:
+            out.append(f"row {i}: the description must be one line without `|`")
+        if r.glob in seen:
+            out.append(f"row {i}: `{r.glob}` is also row {seen[r.glob]}")
+        seen.setdefault(r.glob, str(i))
+    for i, g in enumerate(draft.ignore, 1):
+        try:
+            bind.glob_regex(g)
+        except ValueError as e:
+            out.append(f"ignore {i}: {e}")
+    return out
+
+
+def survey(root: Path, draft: Draft) -> Survey:
+    """Everything the draft would bind and every violation check would report, writing nothing."""
+    root = root.resolve()
+    host = load_host(root)
+    problems = _problem_rows(draft)
+    if problems:
+        return Survey(draft, 0, tuple(() for _ in draft.rows), (), (), (), (), (), tuple(problems))
+    m = host.manifest
+    draft_rx = [bind.glob_regex(g) for g in draft.ignore]
+    host_rx = [bind.glob_regex(g) for g in m.ignore]
+    confirmed = {(r.glob, r.name) for r in draft.rows}
+    kept = tuple(c for c in m.collections if (c.glob, c.kind) not in confirmed)  # a confirmed row is the row itself
+    existing = [(bind.glob_regex(c.glob), c) for c in kept]
+    row_rx = [bind.glob_regex(r.glob) for r in draft.rows]
+    skip = {m.path, index.path(m), *m.kinds.values()}
+
+    files: dict[str, Path] = {}
+    ignored, taken, unmapped = [], [], []
+    members: list[list[str]] = [[] for _ in draft.rows]
+    for path, file in bind.walk(root, host_rx):
+        if file in skip or path.startswith(bind.HOME):  # Substrate's own files are no kind of the host's
+            continue
+        files[path] = file
+        if _ignored(path, draft_rx):
+            ignored.append(path)
+        elif any(rx.fullmatch(path) for rx, _ in existing):
+            taken.append(path)
+        else:
+            row = next((i for i, rx in enumerate(row_rx) if rx.fullmatch(path)), None)
+            (unmapped if row is None else members[row]).append(path)
+
+    planned, kinds, registry = [], dict(host.kinds), dict(m.kinds)
+    by_name: dict[str, list[int]] = {}
+    for i, r in enumerate(draft.rows):
+        by_name.setdefault(r.name, []).append(i)
+    for name, rows in by_name.items():
+        globs = tuple(draft.rows[i].glob for i in rows)
+        if name in host.kinds:
+            origin = "Substrate's" if (LIBRARY / f"{name}.md").is_file() else "this host's"
+            planned.append(Planned(name, tuple(rows), globs, origin, host.kinds[name], None))
+            continue
+        docs = {}
+        for i in rows:
+            for p in members[i]:
+                try:
+                    docs[p] = parse.read_document(files[p])
+                except parse.ParseError:
+                    docs[p] = None
+        answers = derive(name, [draft.rows[i] for i in rows], docs, m.discriminator)
+        try:
+            kind = define.parse_answers(answers, m).kind
+        except define.DefineError as e:
+            problems.append(f"row {rows[0] + 1}: {e}")
+            kind = None
+        else:
+            kinds[name], registry[name] = kind, root / ".substrate" / "kinds" / f"{name}.md"
+        planned.append(Planned(name, tuple(rows), globs, None, kind, answers))
+    for i, row in enumerate(members):
+        if not row:
+            problems.append(f"row {i + 1}: `{draft.rows[i].glob}` binds no file: none matches, or an earlier row takes every match")
+
+    violations: list[Violation] = []
+    if not problems:  # check as it will run once confirm has written the manifest
+        sim = Manifest(m.path, m.discriminator, kept + tuple(Collection(r.glob, r.name) for r in draft.rows),
+                       m.ignore + draft.ignore, registry, m.budget)
+        instances, scanned, empty = bind.scan(root, sim, kinds, skip)
+        unmatched, _ = bind.unmatched(root, sim, empty, instances, None)
+        ctx = validate.Context.of({**BUILTIN, **kinds}, host.definitions + instances, sim.discriminator)
+        violations = scanned + unmatched + validate.validate(instances, ctx)
+        violations += [v for v in index.violations(root, sim, kinds, instances) if v.rule_id != "index-stale"]
+    return Survey(draft, len(files), tuple(tuple(r) for r in members), tuple(planned), tuple(ignored), tuple(taken),
+                  tuple(unmapped), tuple(sorted(set(violations))), tuple(problems))
+
+
+# --- rendering ---------------------------------------------------------------------------------
+
+def examples(paths: tuple[str, ...], n: int = EXAMPLES) -> list[str]:
+    """Up to n files, one per top folder first, then spread through the rest, so a row that mixes kinds shows it."""
+    first: dict[str, str] = {}
+    for p in paths:
+        first.setdefault(p.split("/")[0], p)
+    picked = list(first.values())[:n]
+    rest = [p for p in paths if p not in picked]
+    need = min(n - len(picked), len(rest))
+    picked += [rest[round(k * (len(rest) - 1) / max(need - 1, 1))] for k in range(need)]
+    return sorted(picked)
+
+
+def _required(p: Planned) -> str:
+    if p.kind is None:
+        return "?"
+    keys = [f.name for f in p.kind.fields if f.required]
+    sections = [s.heading for s in p.kind.sections if s.required]
+    return ", ".join(keys + [f"## {s}" for s in sections]) or "none"
+
+
+def _causes(failing: dict[str, list[Violation]]) -> str:
+    """The rules a kind's files would fail, most files first: `field-unknown 12, frontmatter-invalid 3`."""
+    rules = collections.Counter(r for vs in failing.values() for r in {v.rule_id for v in vs})
+    return ", ".join(f"{r} {n}" for r, n in rules.most_common())
+
+
+def table(s: Survey) -> str:
+    """What show prints: the draft as a table, then what stops confirm or what would fail."""
+    d = s.draft
+    if s.problems and not s.planned:
+        return "\n".join([f"Draft {d.id} cannot be read until these are fixed in {DRAFT}:", ""] + [f"- {p}" for p in s.problems]) + "\n"
+    bound = sum(len(m) for m in s.members)
+    head = (f"Draft {d.id}: {s.files} markdown files. {len(s.planned)} kinds bind {bound} in {len(d.rows)} rows. "
+            f"{len(s.ignored)} ignored, {len(s.unmapped)} in no kind" + (f", {len(s.taken)} bound by the manifest already." if s.taken else "."))
+    out = [head, "", "| # | kind | glob | found by | files | examples | required | would fail |", "|---|---|---|---|---|---|---|---|"]
+    for i, r in enumerate(d.rows):
+        p = s.kind_of(i)
+        first = p.rows[0] == i
+        kind = f"{r.name} ({p.existing} kind)" if p.existing else r.name
+        req = _required(p) if first else f"as row {p.rows[0] + 1}"
+        fails = (str(len(s.failing(p))) if first else "") if not s.problems else "?"
+        ex = ", ".join(f"`{e}`" for e in examples(s.members[i], SHOWN))
+        out.append(f"| {i + 1} | {kind} | `{r.glob}` | {r.anchor} | {len(s.members[i])} | {ex} | {req} | {fails} |")
+    if d.ignore:
+        out += ["", "Ignored: " + ", ".join(f"`{g}`" for g in d.ignore) + f" ({len(s.ignored)} files)."]
+    if s.problems:
+        out += ["", f"Fix these in {DRAFT} before confirm:", ""] + [f"- {p}" for p in s.problems]
+        return "\n".join(out) + "\n"
+    out += ["", "Would fail check once written:", ""]
+    lines = [f"- {p.name}: {len(f)} of {sum(len(s.members[r]) for r in p.rows)} files ({_causes(f)})" for p in s.planned if (f := s.failing(p))]
+    kinds_files = {m for ms in s.members for m in ms}
+    loose = {v.file for v in s.violations if v.file not in kinds_files}
+    if loose:
+        lines.append(f"- {len(loose)} files outside any kind ({_causes({f: [v for v in s.violations if v.file == f] for f in loose})})")
+    out += lines or ["- nothing"]
+    out += ["", f"Every file and violation: {VIEW}. Confirm this draft with `confirm --draft {d.id}`."]
+    return "\n".join(out) + "\n"
+
+
+def view(s: Survey) -> str:
+    """`.substrate/proposals.md`: the whole draft, every file it binds and every violation."""
+    d = s.draft
+    out = [f"# Proposed kinds, draft {d.id}", "",
+           f"Written by `substrate map show` from `{DRAFT}`. It is regenerated on every show, so edit the draft, not this file. "
+           "Nothing is written to the manifest or the kinds until confirm.", "", table(s).rstrip("\n")]
+    for p in s.planned:
+        out += ["", f"## {p.name}", ""]
+        out.append(f"Uses {p.existing} kind `{p.name}`." if p.existing else f"New kind, written by define from `.substrate/kinds/{p.name}/answers.json`.")
+        if p.answers:
+            fields = p.answers["fields"]
+            out += ["", "| field | type | required | in |", "|---|---|---|---|"]
+            out += [f"| {f['name']} | {f['type']} | {'yes' if f['required'] else 'no'} | {f['about']} |" for f in fields] or []
+            if p.answers.get("sections"):
+                out += ["", "Required sections: " + ", ".join(f"`{x['heading']}`" for x in p.answers["sections"]) + "."]
+        failing = s.failing(p)
+        for r in p.rows:
+            out += ["", f"Row {r + 1}, `{d.rows[r].glob}`, {len(s.members[r])} files:", ""]
+            out += [f"- `{m}`" + ("".join(f" — {v.rule_id}: {v.message}" for v in failing.get(m, []))) for m in s.members[r]]
+    for title, paths in (("In no kind", s.unmapped), ("Ignored", s.ignored), ("Bound by the manifest already", s.taken)):
+        if paths:
+            out += ["", f"## {title}", ""] + [f"- `{p}`" for p in paths]
+    loose = sorted({v.file for v in s.violations} - {m for ms in s.members for m in ms})
+    if loose:
+        out += ["", "## Violations outside any kind", ""]
+        out += [f"- `{v.file}` — {v.rule_id}: {v.message}" for v in s.violations if v.file in loose]
+    return "\n".join(out) + "\n"
+
+
+# --- the three steps ---------------------------------------------------------------------------
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.map")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
+
+
+def show(root: Path) -> tuple[Survey, str]:
+    s = survey(root, read_draft(root))
+    _write(root / DRAFT, s.draft.text())  # the same decisions, with the id and layout refreshed
+    _write(root / VIEW, view(s))
+    return s, table(s)
+
+
+def propose(root: Path) -> tuple[Survey, str]:
+    if (root / DRAFT).exists():
+        raise DraftError(f"{DRAFT} exists: run show to read it, or remove it to map again from scratch")
+    _write(root / DRAFT, draft_from_map(root).text())
+    return show(root)
+
+
+def _add_row(text: str, glob: str, kind: str) -> str:
+    """The manifest with `| glob | kind |` after the last row of its Collections table."""
+    doc = parse.parse_document(text)
+    prose, lines = doc.prose.split("\n"), text.split("\n")
+    start = next(n for n, line in enumerate(prose) if (h := parse.H2.fullmatch(line)) and h.group(1) == "Collections")
+    end = next(n for n in range(start + 1, len(prose)) if prose[n].lstrip().startswith("|")) + 2
+    while end < len(prose) and prose[end].lstrip().startswith("|"):
+        end += 1
+    at = doc.body_line - 1 + end
+    return "\n".join(lines[:at] + [f"| {glob} | {kind} |"] + lines[at:])
+
+
+def _add_ignore(text: str, globs: tuple[str, ...]) -> str:
+    """The manifest with `globs` in its frontmatter `ignore` list. Refuses a list it cannot rewrite in place."""
+    raw, _, _ = parse.split_frontmatter(text)
+    have = list(parse.parse_frontmatter(raw).get("ignore", []))
+    want = have + [g for g in globs if g not in have]
+    if want == have:
+        return text
+    lines = raw.split("\n")
+    flow = "ignore: " + json.dumps(want)
+    at = next((n for n, line in enumerate(lines) if line.startswith("ignore:")), None)
+    if at is None:
+        lines.append(flow)
+    elif lines[at].rstrip().endswith("]"):
+        lines[at] = flow
+    else:
+        raise DraftError("the manifest's ignore list is not on one line; add " + ", ".join(want[len(have):]) + " to it by hand")
+    new_raw = "\n".join(lines)
+    if parse.parse_frontmatter(new_raw).get("ignore") != want:
+        raise DraftError("the manifest's ignore list did not read back as written; add the globs by hand")
+    return text.replace(raw, new_raw, 1)
+
+
+def confirm(root: Path, draft_id: str) -> int:
+    """Write the draft's kinds. Prints each step and returns the exit code."""
+    root = root.resolve()
+    draft = read_draft(root)
+    if draft_id != draft.id:
+        print(f"confirm: the draft is {draft.id}, not {draft_id}: it changed after the owner saw it. Nothing was written. "
+              "Run show, show the owner the new table, and confirm the id it prints once they say yes.")
+        return 1
+    s = survey(root, draft)
+    if s.problems:
+        print("confirm: nothing was written. Fix these first:\n" + "\n".join(f"- {p}" for p in s.problems))
+        return 1
+    manifest = root / MANIFEST
+    if not manifest.is_file():
+        plan = materialize.materialize(root)
+        if plan.conflicts:
+            for c in plan.conflicts:
+                print(f"  conflict {c.path}: {c.note}")
+            print("confirm: Substrate could not be materialized into the host, so nothing else was written.")
+            return 1
+        print(f"  write .substrate/: materialized Substrate's checker and library kinds ({sum(x.action is materialize.Action.WRITE for x in plan.steps)} files)")
+    text = manifest.read_text(encoding="utf-8")
+    new = _add_ignore(text, draft.ignore)
+    if new != text:
+        _write(manifest, new)
+        print(f"  write {MANIFEST}: ignores " + ", ".join(f"`{g}`" for g in draft.ignore))
+    try:
+        current = define.load(root, manifest)  # once: each row below updates it as it writes
+    except define.DefineError as e:
+        print(f"confirm: {e}. No kind was written; run check to see why.")
+        return 2
+    for i, row in enumerate(draft.rows):  # in row order, so the manifest binds as the draft did
+        p = s.kind_of(i)
+        answers = root / ".substrate" / "kinds" / p.name / "answers.json"
+        bound = (row.glob, p.name) in {(c.glob, c.kind) for c in current.collections}
+        if p.answers is not None:
+            # define appends the globs the manifest lacks, so a kind's rows go in one at a time,
+            # each after the rows above it. The answers file ends with every glob, for define to re-run.
+            upto = {**p.answers, "files": p.answers["files"][:p.rows.index(i) + 1]}
+        elif not bound and answers.is_file():  # a kind an earlier confirm wrote: its answers take the glob
+            try:
+                upto = json.loads(answers.read_text(encoding="utf-8"))
+                if row.glob not in upto["files"]:
+                    upto["files"] = upto["files"] + [row.glob]
+            except (ValueError, KeyError, TypeError) as e:
+                print(f"confirm: {answers.relative_to(root).as_posix()} cannot take `{row.glob}`: {e!r}. "
+                      f"The kinds above it were written; add the glob to its files, then run define and confirm again.")
+                return 2
+        else:
+            upto = None
+        if upto is not None:
+            _write(answers, json.dumps(upto, indent=2, ensure_ascii=False) + "\n")
+            try:
+                steps, current = define.write(root, upto, current)  # one index and check, below
+            except define.DefineError as e:
+                print(f"confirm: {p.name}: {e}. The kinds above it were written; fix row {i + 1}, then show and confirm again.")
+                return 2
+            conflicts = [x for x in steps if x.action is define.Action.CONFLICT]
+            for x in conflicts:
+                print(f"  conflict {x.path}: {x.note}")
+            if conflicts:
+                print(f"confirm: {p.name} not written: a file above is not define's to replace.")
+                return 1
+            print(f"  define {p.name} for `{row.glob}`, from {answers.relative_to(root).as_posix()}")
+        elif not bound:
+            _write(manifest, _add_row(manifest.read_text(encoding="utf-8"), row.glob, p.name))
+            current = dataclasses.replace(current, collections=current.collections + (Collection(row.glob, p.name),))
+            print(f"  bind `{row.glob}` to {f'{p.existing} kind ' if p.existing else ''}{p.name}")
+    step, report = define.reindex(root, manifest)
+    if step.action is define.Action.WRITE:
+        print(f"  write {step.path}")
+    got = {(v.file, v.rule_id) for v in report.violations}
+    want = {(v.file, v.rule_id) for v in s.violations}
+    print(f"confirm: draft {draft.id}: {len(s.planned)} kinds. check: {len(report.violations)} violations in {len({v.file for v in report.violations})} files"
+          + (", as the draft showed." if got == want else f"; the draft showed {len(s.violations)}."))
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="map", description="Propose kinds for a host's markdown files, then write them once the owner confirms.")
+    parser.add_argument("command", choices=("propose", "show", "confirm"))
+    parser.add_argument("root", type=Path, nargs="?", default=Path.cwd(), help="the host repository (default: the current folder)")
+    parser.add_argument("--draft", help="confirm: the draft id show printed, which the owner said yes to")
+    args = parser.parse_args(argv)
+    root = args.root.resolve()
+    if not root.is_dir():
+        print(f"map: {args.root} is not a folder", file=sys.stderr)
+        return 2
+    try:
+        if args.command == "confirm":
+            if not args.draft:
+                print("map: confirm needs --draft, the id show printed", file=sys.stderr)
+                return 2
+            return confirm(root, args.draft)
+        s, text = (propose if args.command == "propose" else show)(root)
+    except (DraftError, define.DefineError, materialize.MaterializeError) as e:
+        print(f"map: {e}. Nothing was written.", file=sys.stderr)
+        return 2
+    sys.stdout.write(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

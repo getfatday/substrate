@@ -1,0 +1,17 @@
+{
+  "name": "substrate",
+  "version": "0.4.0",
+  "description": "The Substrate plugin for Claude Code.",
+  "author": {
+    "name": "getfatday"
+  },
+  "repository": "https://github.com/getfatday/substrate",
+  "license": "MIT",
+  "agents": [
+    "./library/workflow.claude-code/agents/comment-sicko.md",
+    "./library/workflow.claude-code/agents/workflow-agent.md"
+  ],
+  "skills": [
+    "./library/workflow.claude-code/skills"
+  ]
+}

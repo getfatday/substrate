@@ -1,0 +1,17 @@
+{
+  "name": "resume-note",
+  "description": "The note a pause leaves for the next session: the goal, where the work stopped, what is done, what comes next, the key files and the gotchas.",
+  "purpose": "Pause safely step 3 writes the note from `skills/workflow/templates/resume-note.md`, and session pickup reads it. Its six sections carry the seven parts pause safely names. It has no frontmatter and no lifecycle (D98): it is read once on pickup and replaced on the next pause, and git holds its history. No collection binds it (D89), so the compaction note in `/tmp` is checked by name as `RESUME.md` is.",
+  "writer": "skills/workflow/playbooks/pause-safely.md",
+  "template": "skills/workflow/templates/resume-note.md",
+  "naming": "`RESUME.md` at the repository's root, or `/tmp/<slug>-resume.md` for the note a compaction leaves",
+  "triggers": ["RESUME.md"],
+  "sections": [
+    {"heading": "Goal", "required": true, "about": "What the work is for, and what done looks like."},
+    {"heading": "Where the work stopped", "required": true, "about": "The state at the pause: the branch, the last commit, what is half done."},
+    {"heading": "Done and verified", "required": true, "about": "The progress so far, each part with the check that proved it."},
+    {"heading": "Next steps", "required": true, "about": "The first action on resume, then the rest in order."},
+    {"heading": "Key files", "required": true, "about": "Each file that matters and what it holds."},
+    {"heading": "Gotchas", "required": true, "about": "What would trip a cold start."}
+  ]
+}

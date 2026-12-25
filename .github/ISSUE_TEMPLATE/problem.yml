@@ -1,0 +1,40 @@
+name: Report a problem
+description: Something in Substrate did not do what you expected.
+body:
+  - type: markdown
+    attributes:
+      value: Remove names, credentials and anything else private first. Accepted reports become tests.
+  - type: input
+    id: version
+    attributes:
+      label: Substrate version
+      description: Run `claude plugin list`, or look at the plugin's page on claude.ai.
+      placeholder: 0.3.0
+    validations:
+      required: true
+  - type: textarea
+    id: typed
+    attributes:
+      label: What you typed
+      description: The command or request, word for word.
+    validations:
+      required: true
+  - type: textarea
+    id: repository
+    attributes:
+      label: What the repository held
+      description: The files that matter, and whether Substrate was set up there. A small example is best.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+    validations:
+      required: true

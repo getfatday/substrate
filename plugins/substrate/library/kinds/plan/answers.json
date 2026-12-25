@@ -1,0 +1,33 @@
+{
+  "name": "plan",
+  "description": "A multi-phase plan: what changes, its PRs in landing order with their boxes, and what stays unproven.",
+  "purpose": "A plan is the file multi-phase-plan step 3 writes from `skills/workflow/templates/plan.md` before any PR starts. Each PR is a `## PR <id>: <subject>` section of boxes: Depends on, Files, Change, Result, Unit, Live and Perf. Session pickup reads its `status` and its unchecked boxes as the work still pending. No collection binds a plan (D89): the playbook checks the file it wrote by name, wherever it sits. figure-it-out's phase list is not a plan; it stays in its decision log (D88). The status only moves forward (D98): a plan that changes after its go is a new plan file.",
+  "writer": "skills/workflow/playbooks/multi-phase-plan.md",
+  "template": "skills/workflow/templates/plan.md",
+  "naming": "`docs/plans/<slug>.md` by default, or wherever the repository keeps its plans",
+  "fields": [
+    {"name": "status", "type": "enum", "required": true, "values": ["draft", "approved", "in-progress", "done"], "about": "Where the plan stands."},
+    {"name": "approved-by", "type": "string", "about": "Who gave the go to execute it."},
+    {"name": "approved-on", "type": "date", "about": "The day of the go."}
+  ],
+  "sections": [
+    {"heading": "What changes", "required": true, "about": "What the plan changes and why, and what stays as it is."},
+    {"heading": "Landing order and dependencies", "required": true, "about": "The PR ids in landing order, which branch from trunk, which wait for which."},
+    {"heading": "What stays unproven", "required": true, "about": "What no box proves, and why."}
+  ],
+  "lifecycle": {
+    "start": ["draft"],
+    "moves": [
+      {"from": "draft", "to": "approved", "when": "The operator gave the go: set approved-by and approved-on."},
+      {"from": "approved", "to": "in-progress", "when": "The first PR started."},
+      {"from": "in-progress", "to": "done", "when": "Every box of every PR is checked."}
+    ]
+  },
+  "hooks": [
+    {"from": "draft", "to": "approved", "hook": "guard", "does": "`approved-by` and `approved-on` are set", "message": "Execution starts on the operator's explicit go: set approved-by and approved-on first."},
+    {"from": "in-progress", "to": "done", "hook": "guard", "does": "every box of every PR is checked", "skill": "skills/principle-prove-it-works/SKILL.md"}
+  ],
+  "scoped": [
+    {"operation": "transition to done", "runs": "skills/principle-sequence-verifiable-units/SKILL.md", "why": "each PR ends in a check before the plan is done"}
+  ]
+}

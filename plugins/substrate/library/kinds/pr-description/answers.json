@@ -1,0 +1,19 @@
+{
+  "name": "pr-description",
+  "description": "A pull request's body: why, what changed, scope, tradeoffs, blast radius and verification, in that order, under 40 lines.",
+  "purpose": "Opening a PR writes the body to the file `gh pr create --body-file` reads, and `worker.md` holds every PR to the same headings. Each section is optional and comes in the table's order, no other `##` heading is allowed, and the body runs at most 40 lines (D94). It has no frontmatter, which `--body-file` would post, and no lifecycle (D98): the forge holds draft, ready and merged. No collection binds it (D89).",
+  "display": "PR description",
+  "writer": "skills/workflow/playbooks/opening-a-pr.md",
+  "template": "skills/workflow/templates/pr-description.md",
+  "naming": "the file `gh pr create --body-file` reads, wherever the run puts it",
+  "rules": ["section-order", "sections-closed"],
+  "lines-max": 40,
+  "sections": [
+    {"heading": "Why", "about": "Why the change is needed."},
+    {"heading": "What changed", "about": "What the change does."},
+    {"heading": "Scope", "about": "What it leaves as it is."},
+    {"heading": "Tradeoffs", "about": "Only the rejected alternatives a reviewer would ask about."},
+    {"heading": "Blast radius", "about": "What else it can break."},
+    {"heading": "Verification", "about": "What was run, and what it showed."}
+  ]
+}

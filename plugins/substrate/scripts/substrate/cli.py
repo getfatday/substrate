@@ -1,0 +1,396 @@
+"""`python3 -m scripts.substrate.cli check [paths] [--root DIR] [--manifest FILE] [--base REV] [--staged] [--json]`
+`python3 -m scripts.substrate.cli check --as KIND PATH... [--root DIR] [--manifest FILE] [--json]`
+`python3 -m scripts.substrate.cli index [--root DIR] [--manifest FILE]`
+`python3 -m scripts.substrate.cli routes [--root DIR] [--manifest FILE]`
+`python3 -m scripts.substrate.cli render [--root DIR] [--manifest FILE]`
+`python3 -m scripts.substrate.cli guard`      (a Claude Code PreToolUse hook: guard.py)
+`python3 -m scripts.substrate.cli activate`   (a Claude Code SessionStart hook: githooks.py)
+`python3 -m scripts.substrate.cli lint`       (a Claude Code PostToolUse hook: lint.py)
+`python3 -m scripts.substrate.cli supersession scan|fix --portfolio ROOT [--type KIND]`   (supersession.py)
+`python3 -m scripts.substrate.cli contradiction --portfolio ROOT [...]`                   (contradiction.py)
+`python3 -m scripts.substrate.cli inherit --marker FILE --portfolio ROOT [...]`           (inherit.py)
+
+`check` prints one line per violation (file, rule id, message, fix hint), then one per note, a
+correct state worth saying such as a new kind with no file yet. It exits 1 when there is any
+violation, 0 when there is none, and 2 when it cannot run. A status change is measured
+from the files at REV (default HEAD, skipped when the root has no git history). `--staged` checks
+the files as the index holds them, which is what the pre-commit hook runs, and ends a failing run
+with a line on stderr that counts the failing files the commit changes and those it does not.
+`--as KIND` checks each PATH against that kind alone, inside the root or outside it, whatever binds
+it, and reports nothing else (D92). It exits 2 on a kind the host does not register or a path that
+is not a file. Where the host registers its own kind under a name the library ships, it prints a
+note per file, checks nothing and exits 0, since the file follows the library's template, not the
+host's kind (D91). `index` writes the disclosure
+index beside the manifest and exits 0, or 2 when the manifest does not load. `routes` writes the
+routing table beside the manifest the same way. `render` writes the library as each of the
+manifest's target adapters reads it, a folder per target beside the manifest (rendered.py).
+`supersession` and `contradiction` are the lint skill's scanners, which its bundle's scripts run.
+`inherit` prints the fields a new file takes from its parent, for a kind's `After: create` hook.
+`guard`, `lint` and `activate` read their folder from CLAUDE_PROJECT_DIR, as Claude Code sets it for a
+hook, else the current folder.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import traceback
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+from . import adapt, bind, children, contradiction, enrich, githooks, guard, history, index, inherit, kindskill, lint, provenance, rendered, routes, supersession, validate
+from .model import ANY_KIND, BUILTIN, LIBRARY_KINDS, WORKFLOW_KINDS, Instance, Kind, Link, Manifest, Note, Violation
+
+
+@dataclass(frozen=True)
+class Report:
+    violations: tuple[Violation, ...]
+    instances: tuple[Instance, ...]
+    links: tuple[Link, ...]
+    manifest: Manifest | None = None
+    kinds: dict[str, Kind] = field(default_factory=dict)
+    notes: tuple[Note, ...] = ()
+
+    def lines(self) -> list[str]:
+        """What `check` prints: a line per violation, then a line per note."""
+        return [f"{v.file}: {v.rule_id}: {v.message}. Fix: {v.fix_hint}." for v in self.violations] + [f"{n.file}: note: {n.message}." for n in self.notes]
+
+
+class NoPath(Exception):
+    """A path given to `check` does not exist, so nothing under it was checked."""
+
+
+def check(root: Path, manifest_path: Path, paths: tuple[Path, ...] = (), base: str | None = None) -> Report:
+    """Check every instance under the root, and report the ones under `paths` (all when empty).
+
+    Definition violations (manifest, kinds, collections) and host violations (index, budget)
+    are always reported, and so are notes. Status changes, and whether a kind with an empty
+    collection is new, are measured from git revision `base`, or from HEAD when git has one.
+    Raises NoPath when one of `paths` does not exist, and history.NoBase when git cannot read a
+    `base` given here.
+    """
+    root = root.resolve()
+    missing = next((p for p in paths if not p.exists()), None)
+    if missing:
+        raise NoPath(bind.display(missing.resolve(), root))
+    manifest, found = bind.load_manifest(manifest_path.resolve(), root)
+    if manifest is None:
+        return Report(tuple(sorted(found)), (), ())
+    kinds, definitions, found = bind.load_kinds(manifest, root)
+    instances, scanned, empty = bind.scan(root, manifest, kinds, {manifest.path, index.path(manifest), routes.path(manifest)} | set(manifest.kinds.values()))
+    targets, unread = bind.load_targets(manifest, root, kinds, instances)
+    hosted = children.globs(manifest, kinds)
+    unmatched, notes = bind.unmatched(root, manifest, [c for c in empty if (c.glob, c.kind) not in hosted], instances, base, kinds)  # a host may have no child yet
+    named, unfound = validate.references(root, definitions)
+    notes = [*notes, *warnings(root, manifest, kinds), *unfound]
+    staged = [i.path for i in instances if kinds.get(i.kind) and kinds[i.kind].lifecycle]
+    try:
+        before = history.at(root, base or "HEAD", staged) if staged else None
+    except history.NoBase:
+        if base:
+            raise
+        before = None
+    ctx = validate.Context.of({**BUILTIN, **kinds}, definitions + instances + targets, manifest.discriminator, before, [t.path for t in targets])
+    wanted = [p.resolve() for p in paths] or [root]
+
+    def under(file: str) -> bool:
+        return any((root / file).is_relative_to(p) for p in wanted)
+
+    picked = [i for i in instances if under(i.path)]
+    reported = [v for v in scanned if v.rule_id == "collection-unmatched" or under(v.file)]
+    violations = found + unread + reported + unmatched + named + validate.validate(picked + targets, ctx) + index.violations(root, manifest, kinds, instances) + kindskill.violations(root, manifest, kinds) + routes.violations(root, manifest, kinds, instances) + rendered.violations(root, manifest, kinds, instances)
+    return Report(tuple(sorted(violations)), tuple(instances), tuple(validate.links(instances, ctx)), manifest, kinds, tuple(sorted(notes)))
+
+
+class NotChecked(Exception):
+    """`check --as` cannot run: its kind is not one the host has loaded."""
+
+
+def check_as(root: Path, manifest_path: Path, name: str, paths: tuple[Path, ...]) -> Report:
+    """Check each file in `paths` against kind `name`, wherever it sits and whatever binds it.
+
+    Its links resolve against the host's instances, as `check` resolves them. A status is checked
+    as a new file's, since a file outside the root has no history. Where the host registers its
+    own kind under a name the library ships, the report holds only a clash note per file (D91).
+    Raises NotChecked when the host registers no kind `name`, or registers one that does not load.
+    """
+    root = root.resolve()
+    manifest, found = bind.load_manifest(manifest_path.resolve(), root)
+    if manifest is None:
+        return Report(tuple(sorted(found)), (), ())
+    kinds, definitions, found = bind.load_kinds(manifest, root)
+    kind = {**BUILTIN, **kinds}.get(name)
+    if kind is None:
+        why = "does not load; run `check` to see why" if name in manifest.kinds else "is not a kind this host registers"
+        raise NotChecked(f"`{name}` {why}")
+    files = [p.resolve() for p in paths]
+    clash = _clash(root, manifest, name)
+    if clash:
+        return Report((), (), (), manifest, kinds, tuple(Note(bind.display(f, root), clash) for f in files))
+    instances, _, _ = bind.scan(root, manifest, kinds, {manifest.path, index.path(manifest), routes.path(manifest)} | set(manifest.kinds.values()))
+    targets, _ = bind.load_targets(manifest, root, kinds, instances)
+    checked, violations = [], []
+    for file in files:
+        inst, read = bind.read(file, root, kind)
+        violations += read
+        checked += [inst] if inst else []
+    others = [i for i in instances if i.file.resolve() not in files]
+    ctx = validate.Context.of({**BUILTIN, **kinds}, definitions + others + targets + checked, manifest.discriminator, None, [t.path for t in targets])
+    return Report(tuple(sorted(violations + validate.validate(checked, ctx))), tuple(checked), (), manifest, kinds)
+
+
+def _clash(root: Path, manifest: Manifest, name: str) -> str | None:
+    """The note for a host that registers its own kind under a name the library ships (D91).
+    The library's copy is the file materialize stamped beside the manifest, in kinds/. A workflow
+    kind's copy is not written where the host keeps its own (materialize), so for one of those the
+    marker is the library itself: the host holds it, and its kind of that name is not the library's."""
+    library = (manifest.path.parent / "kinds" / f"{name}.md").resolve()
+    own = manifest.kinds.get(name)
+    if own is None or own == library and _shipped(library, name):
+        return None
+    if own != library and _shipped(library, name):
+        return f"`{name}` is this host's own kind, {bind.display(own, root)}, not the library's {bind.display(library, root)}, so this file is not checked"
+    if name in WORKFLOW_KINDS and validate.libraries(root) and not _shipped(own, name) and own != (root / "library" / "kinds" / f"{name}.md").resolve():
+        return f"`{name}` is this host's own kind, {bind.display(own, root)}, not the one the library ships, so this file is not checked"
+    return None
+
+
+def _shipped(path: Path, name: str) -> bool:
+    """Whether the file is the library's kind `name` as a host holds it: stamped from library/kinds/."""
+    try:
+        stamp = provenance.read(path)
+    except (provenance.StampError, OSError, UnicodeDecodeError):
+        return False
+    return stamp is not None and stamp.source == f"library/kinds/{name}.md"
+
+
+def warnings(root: Path, manifest: Manifest, kinds: dict[str, Kind]) -> list[Note]:
+    """What a kind says that loads but does nothing yet: a link or a child that names a kind the
+    host does not define (D5: it may be defined later), a heading of its logic file that
+    declares nothing, and an empty Enrichment table (D27: enrich scans with its defaults)."""
+    out = []
+    for name, kind in kinds.items():
+        file = bind.display(manifest.kinds[name], root)
+        for f in kind.links:
+            if f.target not in manifest.kinds and f.target not in BUILTIN and f.target != ANY_KIND:
+                out.append(Note(file, f"`{f.name}` links to `{f.target}`, which is not a kind of this host yet, so no value resolves until it is defined"))
+        for c in kind.children:
+            if c.kind not in manifest.kinds:
+                out.append(Note(file, f"child `{c.name}` names `{c.kind}`, which is not a kind of this host yet"))
+        logic = bind.display(bind.logic_file(manifest.kinds[name]), root)
+        for heading in kind.logic.ignored:
+            out.append(Note(logic, f"`## {heading}` is not a heading the logic file reads, so it is ignored"))
+        if kind.logic.enrichment == {}:
+            out.append(Note(logic, enrich.EMPTY))
+        for o in kind.overrides if name not in LIBRARY_KINDS else ():  # Substrate's own say why in their files
+            out.append(Note(file, f"`{name}` overrides `{o.inherited}` of `{kind.extends}`, which it extends: {o.why}"))
+    return out
+
+
+def project() -> Path:
+    """The folder a hook works in: the project Claude Code names, else the current folder."""
+    return Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path.cwd())
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["guard"]:  # before argparse: its exit 2 on a stray argument would read as a refusal
+        return guard.main(project(), sys.stdin, sys.stdout, sys.stderr)
+    if argv[:1] == ["lint"]:  # advisory: it always exits 0
+        return lint.main(project(), sys.stdin, sys.stdout, sys.stderr)
+    if argv[:1] == ["supersession"]:
+        return supersession.main(argv[1:])
+    if argv[:1] == ["contradiction"]:
+        return contradiction.main(argv[1:])
+    if argv[:1] == ["inherit"]:  # its own flags and exit codes, as a kind's hook runs it
+        return inherit.main(argv[1:])
+    if argv[:1] == ["enrich"]:  # its own flags, as the enrich skill runs it
+        return enrich.main(argv[1:])
+    if argv[:1] == ["activate"]:
+        line = githooks.activate(project())
+        if line:
+            print(line)
+        return 0
+    parser = argparse.ArgumentParser(prog="substrate", description="Check a repository's files against their kinds.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    host = argparse.ArgumentParser(add_help=False)
+    host.add_argument("--root", type=Path, default=Path.cwd(), help="the host repository (default: the current folder)")
+    host.add_argument("--manifest", type=Path, help="the manifest (default: ROOT/.substrate/manifest.md)")
+    run = sub.add_parser("check", parents=[host], help="report every violation, one per line")
+    run.add_argument("paths", nargs="*", type=Path, help="report only files under these paths (default: the whole root)")
+    run.add_argument("--json", action="store_true", help="print the violations as JSON")
+    run.add_argument("--base", help="the git revision status changes are measured from (default: HEAD)")
+    run.add_argument("--staged", action="store_true", help="check the files as the index holds them, as a commit will record them")
+    run.add_argument("--as", dest="kind", metavar="KIND", help="check each path against this kind, inside the root or outside it, and nothing else")
+    sub.add_parser("index", parents=[host], help="write the disclosure index beside the manifest")
+    sub.add_parser("routes", parents=[host], help="write the routing table beside the manifest")
+    sub.add_parser("render", parents=[host], help="write the library as each target adapter reads it, a folder per target beside the manifest")
+    sub.add_parser("guard", help="the PreToolUse hook: refuse an edit that breaks its file's kind (reads the hook's JSON on stdin)")
+    sub.add_parser("lint", help="the PostToolUse hook: warn about a written file the lint skill would fix (reads the hook's JSON on stdin)")
+    sub.add_parser("supersession", help="scan or fix the supersedes and superseded-by links (supersession --help)")
+    sub.add_parser("contradiction", help="group the files that may contradict each other, as JSON (contradiction --help)")
+    sub.add_parser("inherit", help="print the fields a new file takes from the parent a spawn marker names (inherit --help)")
+    sub.add_parser("enrich", help="propose values for a kind's link fields, and apply the confirmed ones (enrich --help)")
+    sub.add_parser("activate", help="the SessionStart hook: say whether to ask the user to turn the pre-commit check on for this clone")
+    args = parser.parse_args(argv)
+
+    manifest = args.manifest or args.root / ".substrate" / "manifest.md"
+    if not manifest.is_file():
+        print(f"substrate: no manifest at {manifest}", file=sys.stderr)
+        return 2
+    if args.command == "index":
+        return write_index(args.root, manifest)
+    if args.command == "routes":
+        return write_routes(args.root, manifest)
+    if args.command == "render":
+        return write_render(args.root, manifest)
+    if args.kind is not None:
+        return run_as(args, manifest)
+    outside = [p for p in args.paths if not p.resolve().is_relative_to(args.root.resolve())]
+    if outside:
+        print(f"substrate: {outside[0]} is outside the root {args.root}", file=sys.stderr)
+        return 2
+    try:
+        report = staged(args, manifest) if args.staged else check(args.root, manifest, tuple(args.paths), args.base)
+    except NoPath as e:
+        print(f"substrate: {e} does not exist{' in the index' if args.staged else ''}", file=sys.stderr)
+        return 2
+    except history.NoBase as e:
+        print(f"substrate: cannot read --base {args.base}: {e}", file=sys.stderr)
+        return 2
+    except githooks.NotGit as e:
+        print(f"substrate: --staged needs a git work tree: {e}", file=sys.stderr)
+        return 2
+    except Exception:  # exit 1 means violations, which a pre-commit hook refuses
+        print(f"substrate: check failed to run:\n{traceback.format_exc()}", file=sys.stderr)
+        return 2
+    if report is None:
+        print(f"substrate: the index holds no manifest at {bind.display(manifest, args.root.resolve())}", file=sys.stderr)
+        return 2
+    return emit(args, report)
+
+
+def run_as(args: argparse.Namespace, manifest: Path) -> int:
+    if args.staged or args.base:
+        print("substrate: --as checks files as they are on disk, so it takes no --staged or --base", file=sys.stderr)
+        return 2
+    if not args.paths:
+        print("substrate: --as needs a path to check", file=sys.stderr)
+        return 2
+    missing = [p for p in args.paths if not p.is_file()]
+    if missing:
+        print(f"substrate: {missing[0]} is not a file", file=sys.stderr)
+        return 2
+    try:
+        report = check_as(args.root, manifest, args.kind, tuple(args.paths))
+    except NotChecked as e:
+        print(f"substrate: {e}", file=sys.stderr)
+        return 2
+    except Exception:  # exit 1 means violations
+        print(f"substrate: check failed to run:\n{traceback.format_exc()}", file=sys.stderr)
+        return 2
+    return emit(args, report)
+
+
+def emit(args: argparse.Namespace, report: Report) -> int:
+    """Print the report as `check` prints it, and return its exit code."""
+    if args.json:
+        print(json.dumps({"violations": [asdict(v) for v in report.violations], "notes": [asdict(n) for n in report.notes], "instances": len(report.instances)}, indent=2))
+        if args.staged:
+            return 1 if {v.file for v in report.violations} & githooks.changed(args.root) else 0
+        return 1 if report.violations else 0
+    if not args.staged:
+        for line in report.lines():
+            print(line)
+        return 1 if report.violations else 0
+    # A commit is refused for a file it changes, as the document plugin's hook refused only a staged
+    # document (D140), and it lists only those files: the rest are a count, so a host that starts with
+    # thousands of failing files can still commit good ones and read what the hook says.
+    changed = githooks.changed(args.root)
+    mine = Report(tuple(v for v in report.violations if v.file in changed), report.instances, report.links,
+                  notes=tuple(n for n in report.notes if n.file in changed))
+    for line in mine.lines():
+        print(line)
+    if report.violations:
+        sys.stdout.flush()  # a hook's two streams share git's stderr: keep the count after the lines
+        print(tally({v.file for v in report.violations}, changed), file=sys.stderr)
+    return 1 if mine.violations else 0
+
+
+def tally(failing: set[str], changed: set[str]) -> str:
+    """The line that ends a failing `--staged` run: how many failing files this commit changes, and how many it does not."""
+    def fail(n: int, which: str = "") -> str:
+        return f"{n} file{which} fails" if n == 1 else f"{n} files{which} fail"
+
+    mine, rest = len(failing & changed), len(failing - changed)
+    if not rest:
+        return f"substrate: {fail(mine, ' this commit changes')} the check."
+    if not mine:
+        return f"substrate: {fail(rest)} the check, and this commit changes none of them."
+    return f"substrate: {fail(mine, ' this commit changes')} the check, and {rest} file{'' if rest == 1 else 's'} it does not change."
+
+
+def staged(args: argparse.Namespace, manifest: Path) -> Report | None:
+    """check() over the files the index holds, paths and manifest mapped into that copy. None when it holds no manifest."""
+    root = args.root.resolve()
+    with githooks.staged(root) as tree:
+        inside = tree / manifest.resolve().relative_to(root)
+        if not inside.is_file():
+            return None
+        return check(tree, inside, tuple(tree / p.resolve().relative_to(root) for p in args.paths), args.base)
+
+
+def write_index(root: Path, manifest_path: Path) -> int:
+    report = check(root, manifest_path)
+    if report.manifest is None:
+        for line in report.lines():
+            print(line, file=sys.stderr)
+        return 2
+    file = index.path(report.manifest)
+    file.write_text(index.render(report.kinds, report.instances), encoding="utf-8")
+    entries = sum(index.indexed(i, report.kinds) for i in report.instances)
+    budget = report.manifest.budget
+    limit = "" if budget is None else f" of a {budget} budget"
+    print(f"{bind.display(file, root.resolve())}: {len(report.kinds) + 1} kinds, {entries} entries. Always-on: about {index.cost(report.kinds, report.instances)} tokens{limit}.")
+    return 0
+
+
+def write_routes(root: Path, manifest_path: Path) -> int:
+    report = check(root, manifest_path)
+    if report.manifest is None:
+        for line in report.lines():
+            print(line, file=sys.stderr)
+        return 2
+    file = routes.path(report.manifest)
+    file.write_text(routes.render(report.kinds, report.instances, report.manifest.discriminator), encoding="utf-8")
+    rows = routes.routes(report.kinds, report.instances, report.manifest.discriminator)
+    count = ", ".join(f"{sum(r.group == g for r in rows)} {g.lower()}" for g in routes.GROUPS)
+    print(f"{bind.display(file, root.resolve())}: {count}.")
+    return 0
+
+
+def write_render(root: Path, manifest_path: Path) -> int:
+    report = check(root, manifest_path)
+    if report.manifest is None:
+        for line in report.lines():
+            print(line, file=sys.stderr)
+        return 2
+    targets = rendered.adapters(report.manifest)
+    if not targets:
+        print(f"substrate: {bind.display(report.manifest.path, root.resolve())} names no target adapter to render for", file=sys.stderr)
+        return 2
+    for adapter in targets:
+        try:
+            files = rendered.tree(root, report.manifest, report.kinds, list(report.instances), adapter)
+        except adapt.RenderError as e:
+            print(f"substrate: cannot render for {adapter.harness}: {e}", file=sys.stderr)
+            return 2
+        folder = rendered.path(report.manifest, adapter)
+        written, removed = rendered.write(folder, files)
+        print(f"{os.path.relpath(folder)}: {len(files)} files for {adapter.harness}, {written} written, {removed} removed.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

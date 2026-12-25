@@ -1,0 +1,517 @@
+"""Check instances against their kinds. A kind lists the rule ids it enforces; RULES maps each id to its check."""
+from __future__ import annotations
+
+import datetime
+import os
+import re
+import urllib.parse
+from collections.abc import Callable, Collection, Iterable, Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import adapt, parse
+from .history import Base
+from .model import ANY_KIND, RESERVED, Field, FieldType, Format, Instance, Kind, Link, Note, Role, Source, Violation, reference
+
+
+def key(ident: str) -> str:
+    """How a link matches an id: case folded, each run of whitespace a hyphen ("Opening a PR" -> opening-a-pr)."""
+    return re.sub(r"\s+", "-", ident.strip()).casefold()
+
+
+WIKILINK = re.compile(r"\[\[([^\]|#]*)(?:[#|][^\]]*)?\]\]")
+MARKDOWN_LINK = re.compile(r"\[[^\]]*\]\((?:<([^>]+)>|([^)#]+?))\s*(?:#[^)]*)?\)")
+
+
+def wikilink(ident: str) -> str | None:
+    """The path a `[[folder/name]]`, `[[name|alias]]` or `[[name#heading]]` link names, or None (D134)."""
+    m = WIKILINK.fullmatch(ident.strip())
+    return m[1].strip().removesuffix(".md") if m and m[1].strip() else None
+
+
+def link_path(ident: str, source: str | None = None) -> str | None:
+    """The path from the root that a link names: a wikilink's path, or a markdown link's, which is
+    relative to the file `source` that holds it, as the document plugin writes a `link` field. None
+    for an id, or for a markdown link that leaves the root."""
+    path = wikilink(ident)
+    if path is not None:
+        return path
+    m = MARKDOWN_LINK.fullmatch(ident.strip())
+    target = urllib.parse.unquote((m[1] or m[2]).strip()) if m else ""
+    if not target or "://" in target:
+        return None
+    joined = os.path.normpath(os.path.join(os.path.dirname(source or ""), target))
+    return None if joined.startswith("..") else joined.replace(os.sep, "/").removesuffix(".md")
+
+
+def path_key(path: str) -> str:
+    """How a wikilink matches a file: its path from the root without `.md`, case folded."""
+    return path.removesuffix(".md").casefold()
+
+
+@dataclass(frozen=True)
+class Context:
+    kinds: dict[str, Kind]
+    index: dict[str, dict[str, Instance]]  # kind name -> key(instance id) -> instance
+    discriminator: str
+    base: Base | None = None  # the files before the change, when git can read them
+    targets: frozenset[str] = frozenset()  # the paths of the adapters the manifest renders for
+    paths: dict[str, Instance] = field(default_factory=dict)  # path_key(instance path) -> instance, for wikilinks
+
+    @classmethod
+    def of(cls, kinds: dict[str, Kind], instances: Iterable[Instance], discriminator: str, base: Base | None = None, targets: Iterable[str] = ()) -> Context:
+        index: dict[str, dict[str, Instance]] = {}
+        paths: dict[str, Instance] = {}
+        for inst in instances:
+            index.setdefault(inst.kind, {}).setdefault(key(inst.id), inst)
+            paths.setdefault(path_key(inst.path), inst)
+        return cls(kinds, index, discriminator, base, frozenset(targets), paths)
+
+    def at(self, path: str) -> Instance | None:
+        """The file a wikilink's path names, or its folder's index."""
+        return self.paths.get(path_key(path)) or self.paths.get(path_key(f"{path}/index"))
+
+    def resolve(self, target: str, ident: str, source: str | None = None) -> Instance | None:
+        """The instance named `ident` whose kind is `target` or extends it. `source` is the path of
+        the file that holds the link, which a markdown link is relative to.
+
+        An instance of a kind that failed to load matches any target: its kind's own violation
+        already fails the run, and a cascade of unresolved links would only hide it.
+        """
+        path = link_path(ident, source)
+        if path is not None:  # the file at that path, or its folder's index, then by name as any link (D134)
+            inst = self.at(path)
+            if inst is not None:
+                kind = self.kinds.get(inst.kind)
+                return inst if kind is None or kind.is_a(target) else None
+            ident = path.rsplit("/", 1)[-1]
+        k = key(ident)
+        for kind_name, by_key in self.index.items():
+            kind = self.kinds.get(kind_name)
+            if k in by_key and (kind is None or kind.is_a(target)):
+                return by_key[k]
+        return None
+
+
+def _is_date(v: str) -> bool:
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
+        return False
+    try:
+        datetime.date.fromisoformat(v)
+    except ValueError:
+        return False
+    return True
+
+
+def _strs(v: object) -> bool:
+    return isinstance(v, list) and all(isinstance(x, str) for x in v)
+
+
+TYPE_CHECKS: dict[FieldType, Callable[[object, Field], bool]] = {
+    FieldType.STRING: lambda v, f: isinstance(v, str),
+    FieldType.ENUM: lambda v, f: isinstance(v, str) and v in f.values,
+    FieldType.DATE: lambda v, f: type(v) is datetime.date or (isinstance(v, str) and _is_date(v)),
+    FieldType.NUMBER: lambda v, f: isinstance(v, int) and not isinstance(v, bool),
+    FieldType.BOOL: lambda v, f: isinstance(v, bool),
+    FieldType.LINK: lambda v, f: isinstance(v, str),
+    FieldType.LINKS: lambda v, f: _strs(v),
+    FieldType.LIST: lambda v, f: _strs(v),
+    FieldType.MAPPING: lambda v, f: isinstance(v, dict),
+    FieldType.RECORD: lambda v, f: isinstance(v, list) and all(isinstance(x, dict) for x in v),
+}
+
+
+# How a tsv cell, which is always text, reads as each type a column may hold.
+CELL_CHECKS: dict[FieldType, Callable[[str, Field], bool]] = {
+    FieldType.STRING: lambda v, f: True,
+    FieldType.ENUM: lambda v, f: v in f.values,
+    FieldType.DATE: lambda v, f: _is_date(v),
+    FieldType.NUMBER: lambda v, f: re.fullmatch(r"-?(?:0|[1-9][0-9]*)", v) is not None,
+    FieldType.BOOL: lambda v, f: v in ("true", "false"),
+}
+
+
+def _cells(inst: Instance, kind: Kind) -> Iterator[tuple[int, Field, str]]:
+    """Each cell of a tsv file, with its line and its column's field."""
+    for row in inst.rows:
+        for f in kind.fields:
+            yield row.line, f, row.cells.get(f.name, "")
+
+
+def _empty(v: object) -> bool:
+    return v is None or v == "" or v == []
+
+
+def _effective(inst: Instance, name: str, kind: Kind, ctx: Context, seen: frozenset[str] = frozenset()) -> object:
+    """A field's value, read through an overlay's `extends` link when the overlay lacks it."""
+    value = inst.fields.get(name)
+    if not _empty(value) or kind.role is not Role.OVERLAY or inst.path in seen:
+        return value
+    base_id, extends = inst.fields.get("extends"), kind.field("extends")
+    base = ctx.resolve(extends.target, base_id) if extends and isinstance(base_id, str) else None
+    base_kind = base and ctx.kinds.get(base.kind)
+    if base is None or base_kind is None:
+        return value
+    return _effective(base, name, base_kind, ctx, seen | {inst.path})
+
+
+def _where(f: Field) -> str:
+    if f.source is Source.FRONTMATTER:
+        return f"frontmatter key `{f.name}`"
+    if f.source is Source.BODY:
+        return f"a body line matching `{f.pattern}`"
+    return f"a table under `## {f.pattern}`"
+
+
+def field_required(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
+    if kind.format is Format.TSV:
+        for line, f, cell in _cells(inst, kind):
+            if f.required and not cell:
+                yield Violation(inst.path, "field-required", f"line {line}: {kind.name} requires `{f.name}`", f"fill the `{f.name}` cell")
+        return
+    for f in kind.fields:
+        if f.required and _empty(_effective(inst, f.name, kind, ctx)):
+            yield Violation(inst.path, "field-required", f"{kind.name} requires `{f.name}`", f"add {_where(f)}")
+
+
+# Each reserved field's type, as a link is read before lint resolves it: a link is text, and
+# `links` takes one link or a list.
+RESERVED_CHECKS: dict[str, tuple[Callable[[object], bool], str]] = {
+    "bool": (lambda v: isinstance(v, bool), "a bool"),
+    "link": (lambda v: isinstance(v, str), "a link"),
+    "links": (lambda v: isinstance(v, str) or _strs(v), "a link or a list of links"),
+}
+
+
+def _shown(got: object) -> str:
+    return f"the date {got}" if isinstance(got, datetime.date) else f"{got!r:.60}"
+
+
+def field_type(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
+    if kind.format is Format.TSV:
+        yield from _cell_type(inst, kind)
+        return
+    for f in kind.fields:
+        if f.name in inst.fields and not TYPE_CHECKS[f.type](inst.fields[f.name], f):
+            want = f"one of {', '.join(f.values)}" if f.values else f"a {f.type.value}"
+            got = inst.fields[f.name]
+            yield Violation(inst.path, "field-type", f"`{f.name}` is {_shown(got)}, not {want}", f"make `{f.name}` {want}" + (", in quotes" if isinstance(got, datetime.date) else ""))
+    for name, type_ in RESERVED.items():
+        ok, want = RESERVED_CHECKS[type_]
+        if name in inst.frontmatter and kind.field(name) is None and not ok(inst.frontmatter[name]):
+            yield Violation(inst.path, "field-type", f"`{name}` is {_shown(inst.frontmatter[name])}, not {want}", f"make `{name}` {want}, or remove it")
+
+
+def _cell_type(inst: Instance, kind: Kind) -> Iterator[Violation]:
+    """Each filled cell holds its column's type, and matches its column's `pattern` when one is given."""
+    for line, f, cell in _cells(inst, kind):
+        if not cell:
+            continue
+        if not CELL_CHECKS[f.type](cell, f):
+            want = f"one of {', '.join(f.values)}" if f.values else f"a {f.type.value}"
+            yield Violation(inst.path, "field-type", f"line {line}: `{f.name}` is {cell!r:.60}, not {want}", f"make the `{f.name}` cell {want}")
+        elif f.pattern and re.fullmatch(f.pattern, cell) is None:
+            yield Violation(inst.path, "field-type", f"line {line}: `{f.name}` is {cell!r:.60}, which does not match `{f.pattern}`", f"write the `{f.name}` cell to match `{f.pattern}`")
+
+
+def field_unknown(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
+    known = {f.name for f in kind.fields if f.source is Source.FRONTMATTER} | {ctx.discriminator} | set(RESERVED)
+    for key in inst.frontmatter:
+        if key not in known:
+            yield Violation(inst.path, "field-unknown", f"{kind.name} declares no field `{key}`", f"remove `{key}` or declare it in the {kind.name} kind")
+
+
+def section_required(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
+    """A required section is under its heading, or, for a facet, in its file beside the instance."""
+    for s in kind.sections:
+        if not s.required or s.heading in inst.sections:
+            continue
+        if not s.file:
+            yield Violation(inst.path, "section-required", f"{kind.name} requires the section `{s.heading}`", f"add `## {s.heading}`")
+        elif not (inst.file.parent / s.file).is_file():
+            yield Violation(inst.path, "section-required", f"{kind.name} requires the section `{s.heading}`, here or in `{s.file}`", f"add `## {s.heading}`, or write `{s.file}` beside the file")
+
+
+def section_order(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
+    """The sections the kind lists come in the order it lists them. A heading it does not list is
+    sections-closed's to judge, so it is skipped here. One violation per file: the first heading
+    that follows one the kind lists after it."""
+    rank = {s.heading: n for n, s in enumerate(kind.sections)}
+    latest: str | None = None
+    for heading in (h for h in inst.sections if h in rank):
+        if latest is not None and rank[heading] < rank[latest]:
+            yield Violation(inst.path, "section-order", f"`## {heading}` comes after `## {latest}`, and {kind.name} lists it before", f"move `## {heading}` above `## {latest}`")
+            return
+        if latest is None or rank[heading] > rank[latest]:
+            latest = heading
+
+
+def sections_closed(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
+    """Every H2 is a section the kind lists, spelled as it lists it.
+
+    A heading is matched exactly, as section-required matches one. A heading that differs from a
+    listed one only in case, such as "Blast Radius" for "Blast radius", is not that section: the
+    hint names the listed spelling, since the kind settles one spelling and a reader goes by it.
+    """
+    listed = [s.heading for s in kind.sections]
+    by_case = {h.casefold(): h for h in listed}
+    for heading in inst.sections:
+        if heading in listed:
+            continue
+        same = by_case.get(heading.casefold())
+        if same is not None:
+            yield Violation(inst.path, "sections-closed", f"{kind.name} lists no section `{heading}`; it lists `{same}`", f"rename the heading `## {same}`")
+        else:
+            where = f"move its text under one of {', '.join(listed)}, or remove the heading" if listed else "remove the heading"
+            yield Violation(inst.path, "sections-closed", f"{kind.name} lists no section `{heading}`", where)
+
+
+def lines_max(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
+    """The body runs no more lines than the kind's `lines-max`, fenced code included."""
+    if kind.lines_max is not None and inst.lines > kind.lines_max:
+        yield Violation(inst.path, "lines-max", f"the body runs {inst.lines} lines, past {kind.name}'s {kind.lines_max}", f"cut the body to {kind.lines_max} lines, or move the long part to a file or a comment it links to")
+
+
+def _link_values(inst: Instance, kind: Kind) -> Iterator[tuple[Field, str]]:
+    for f in kind.links:
+        value = inst.fields.get(f.name)
+        if isinstance(value, str):
+            yield f, value
+        elif _strs(value):
+            yield from ((f, v) for v in value)
+
+
+def link_unresolved(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
+    for f, v in _link_values(inst, kind):
+        if ctx.resolve(f.target, v, inst.path) is None:
+            other = ctx.at(path) if (path := link_path(v, inst.path)) is not None else None
+            if other is not None:
+                yield Violation(inst.path, "link-unresolved", f"`{f.name}` names `{v}`, which is a {other.kind}, not a {f.target}", f"link a {f.target} in `{f.name}`, or widen the field's target")
+            elif f.target == ANY_KIND:
+                yield Violation(inst.path, "link-unresolved", f"`{f.name}` names `{v}`, which is no file a kind binds", f"name an existing file in `{f.name}`")
+            else:
+                yield Violation(inst.path, "link-unresolved", f"`{f.name}` names `{v}`, which is no {f.target}", f"name an existing {f.target} in `{f.name}`")
+
+
+# A relative path in the body. The look-behind skips the tail of an absolute path, a URL, or a path
+# rooted at a variable or the home folder, such as `$ROOT/scripts/x` or `~/references/y`.
+PATH = re.compile(r"(?<![\w.\-/$})~:@])[\w.\-]+(?:/[\w.\-]*)+")
+
+
+def bundle_path_unresolved(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
+    """Each path the prose names through an owned folder must resolve inside the bundle.
+
+    Fenced code is not read: in the reference workflow library 0.15.51 and the document plugin, its one such path was
+    an example, while all 26 prose paths were real references. A bare folder such as `scripts/`
+    names no file, so it is no claim either. Both in the document plugin describe a folder.
+    """
+    owned = set(kind.bundle)
+    root = os.path.normpath(inst.file.parent)
+    for token in sorted({m.group().rstrip(".") for m in PATH.finditer(inst.prose)}):
+        *folders, name = token.split("/")
+        if not name or not owned & set(folders):
+            continue
+        target = os.path.normpath(os.path.join(root, token))
+        if not target.startswith(root + os.sep):
+            yield Violation(inst.path, "bundle-path-unresolved", f"`{token}` points outside the bundle", "copy the file into the bundle and name it relative to the bundle")
+        elif not os.path.exists(target):
+            yield Violation(inst.path, "bundle-path-unresolved", f"`{token}` is not in the bundle", f"add `{token}` beside {inst.file.name}, or fix the path")
+
+
+def _state_before(text: str, kind: Kind) -> str | None:
+    """The lifecycle state the file held before, or None when it held none the lifecycle knows."""
+    try:
+        value = parse.extract((kind.field(kind.lifecycle.field),), parse.parse_document(text)).get(kind.lifecycle.field)
+    except parse.ParseError:
+        return None
+    return value if isinstance(value, str) and value in kind.field(kind.lifecycle.field).values else None
+
+
+def status_transition(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
+    """A file's status may change only along a chain of the lifecycle's moves.
+
+    The check sees two versions, not the edits between them, so it refuses exactly the changes
+    no chain of moves explains. Its verdict is the same whether the base is one commit back or
+    twenty. A new file, or one that held no known state before, has nothing to compare.
+    """
+    life, base = kind.lifecycle, ctx.base
+    if life is None or base is None or base.texts.get(inst.path) is None:
+        return
+    now = inst.fields.get(life.field)
+    before = _state_before(base.texts[inst.path], kind)
+    if before is None or now == before or now not in kind.field(life.field).values or now in life.reachable(before):
+        return
+    onward = life.next(before)
+    hint = f"set `{life.field}` back to `{before}`" + (f", or move it to {' or '.join(f'`{s}`' for s in onward)}" if onward else f"; `{before}` is final")
+    yield Violation(inst.path, "status-transition", f"`{life.field}` changed from `{before}` to `{now}` since {base.rev}, and no move in the {kind.name} lifecycle leads there", hint)
+
+
+def capability_unhandled(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
+    """An adapter must render every step: have each capability a step needs, or give its skip line.
+
+    A step needs a capability when its head names it (adapt.CAPABILITIES). The playbooks are
+    those the check reads beside the adapter: the host's, when the manifest names it a target.
+    """
+    adapter = adapt.Adapter.of(inst.id, inst.fields)
+    for name, by_key in ctx.index.items():
+        playbook = ctx.kinds.get(name)
+        for pb in by_key.values() if playbook and playbook.is_a("playbook") else ():
+            for gap in adapter.gaps(pb.prose):
+                yield Violation(
+                    inst.path,
+                    "capability-unhandled",
+                    f"in `{pb.path}`, the step \"{gap.step.title}\" needs `{gap.capability}`, and {inst.id} {gap.problem}",
+                    f"give `{gap.capability}` a row under `## Capabilities`: `yes`, or `no` with the skip line's reason",
+                )
+
+
+def _library_root(ctx: Context) -> Path | None:
+    """The folder the check reads, from any instance's file and its path inside it."""
+    for name, by_key in ctx.index.items():
+        for i in by_key.values() if name not in (adapt.KIND, "kind") else ():
+            file = str(Path(i.file))
+            if not i.path.startswith(("/", "..")) and file.endswith("/" + i.path):
+                return Path(file[: -len(i.path)])
+    return None
+
+
+def name_unmatched(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
+    """Each Names row of a target adapter must map text the render reads.
+
+    The render maps a row's text outside fenced code, frontmatter included, in every instance or
+    in the one file the row names, which may be a file that is no instance, such as the README, a
+    guide page or a script. A row whose text no such file holds maps nothing: it was
+    copied wrong, or the library changed under it, and the name it was written for reaches the
+    harness unmapped. A row whose tier no render is written for maps nothing either. An adapter
+    the manifest does not target renders nothing here, so its rows are not checked.
+    """
+    if inst.path not in ctx.targets:
+        return
+    files = {i.path: adapt.mapped_text(i.file.read_text(encoding="utf-8")) for name, by_key in ctx.index.items() if name not in (adapt.KIND, "kind") for i in by_key.values()}
+    root = _library_root(ctx)
+    for row in adapt.Adapter.of(inst.id, inst.fields).names:
+        if row.file and row.file not in files and root is not None and (root / row.file).is_file():
+            text = (root / row.file).read_text(encoding="utf-8")
+            files[row.file] = adapt.mapped_text(text) if row.file.endswith(".md") else text
+        shown = row.library if len(row.library) <= 60 else row.library[:57] + "..."
+        if row.tier and row.tier not in adapt.TIERS:
+            yield Violation(inst.path, "name-unmatched", f"the Names row for \"{shown}\" names the tier `{row.tier}`, which no render is written for", f"set its `tier` to one of {', '.join(adapt.TIERS)}, or leave it empty for both")
+        elif not any(row.library in text for path, text in files.items() if not row.file or path == row.file):
+            where = f"`{row.file}`" if row.file else "any file it renders"
+            yield Violation(inst.path, "name-unmatched", f"the Names row for \"{shown}\" matches no text in {where}", "copy the row's text from the library as it reads now, or delete the row")
+
+
+def frontmatter_yaml(inst: Instance, kind: Kind, ctx: Context) -> Iterable[Violation]:
+    """A value the checker read as text that YAML reads otherwise (D123, D124). For a kind whose
+    files Claude Code reads as YAML, such as a skill, the value would load as something else, or not at all."""
+    for line, reason in inst.loose:
+        yield Violation(inst.path, "frontmatter-yaml", f"line {line}: {reason}", "quote the value, so YAML reads it as the text it is")
+
+
+Check = Callable[[Instance, Kind, Context], Iterable[Violation]]
+
+RULES: dict[str, Check] = {
+    "field-required": field_required,
+    "field-type": field_type,
+    "field-unknown": field_unknown,
+    "section-required": section_required,
+    "section-order": section_order,
+    "sections-closed": sections_closed,
+    "lines-max": lines_max,
+    "link-unresolved": link_unresolved,
+    "bundle-path-unresolved": bundle_path_unresolved,
+    "status-transition": status_transition,
+    "capability-unhandled": capability_unhandled,
+    "name-unmatched": name_unmatched,
+    "frontmatter-yaml": frontmatter_yaml,
+}
+
+# Rules the loader and binder report on their own, whatever a kind lists.
+STRUCTURAL = (
+    "frontmatter-invalid",
+    "table-invalid",
+    "kind-unknown",
+    "kind-mismatch",
+    "kind-invalid",
+    "manifest-invalid",
+    "collection-unmatched",
+)
+
+
+def validate(instances: Iterable[Instance], ctx: Context) -> list[Violation]:
+    out: list[Violation] = []
+    for inst in instances:
+        kind = ctx.kinds.get(inst.kind)
+        for rule_id in kind.rules if kind else ():
+            out.extend(RULES[rule_id](inst, kind, ctx))
+    return out
+
+
+def links(instances: Iterable[Instance], ctx: Context) -> list[Link]:
+    """Every link that resolves, from instance to instance."""
+    out = []
+    for inst in instances:
+        kind = ctx.kinds.get(inst.kind)
+        for f, v in _link_values(inst, kind) if kind else ():
+            target = ctx.resolve(f.target, v, inst.path)
+            if target is not None:
+                out.append(Link(inst.path, f.name, target.path))
+    return out
+
+
+# The workflow library as a host holds it (materialize.LIBRARY_HOME, rendered for LIBRARY_TARGET).
+LIBRARY_COPY = ".substrate/library/workflow.claude-code"
+
+
+# Substrate's own repository holds no copy: its library is the render the plugin ships, which
+# materialize copies to LIBRARY_COPY.
+SHIPPED = "library/workflow.claude-code"
+HOST_SKILLS = ".claude/skills"
+
+
+def libraries(root: Path, pending: Collection[str] = ()) -> tuple[str, ...]:
+    """The library folders a host holds, from its root: its copy, or in Substrate's own repository the
+    render. `pending` holds host paths a run is about to write."""
+    return tuple(p for p in (LIBRARY_COPY, SHIPPED) if (root / p).is_dir() or any(f.startswith(p + "/") for f in pending))
+
+
+def find(root: Path, path: str, pending: Collection[str] = ()) -> str | None:
+    """Where a path a kind names is, from the host's root: in the host, else in its library.
+    A name with no `/`, such as `peer-review`, is a skill's: `.claude/skills/<name>/SKILL.md` in the
+    host, else `skills/<name>/SKILL.md` in the library, as the document plugin names a skill (CFG-10)."""
+    if not path:
+        return None
+    if "/" in path:
+        places = [path, *(f"{lib}/{path}" for lib in libraries(root, pending))]
+    else:
+        places = [f"{HOST_SKILLS}/{path}/SKILL.md", *(f"{lib}/skills/{path}/SKILL.md" for lib in libraries(root, pending))]
+    base = root.resolve()
+    for rel in places:
+        target = (base / rel).resolve()
+        if target.is_relative_to(base) and (target.exists() or target.relative_to(base).as_posix() in pending):
+            return target.relative_to(base).as_posix()
+    return None
+
+
+def references(root: Path, definitions: Iterable[Instance]) -> tuple[list[Violation], list[Note]]:
+    """`link-unresolved` on what a kind definition names by path or by skill name: each Hooks
+    `skill` cell's and each Scoped `runs` cell's first token (D99, find). A host with no library copy gets a note instead, as a
+    link to a kind the host lacks does (D5)."""
+    held = libraries(root)
+    library = held[0] if held else ""
+    out: list[Violation] = []
+    notes: list[Note] = []
+    for inst in definitions:
+        named = [(f"the hook on `{r.get('from', '')} -> {r.get('to', '')}`", r.get("skill", "")) for r in inst.fields.get("hooks") or ()]
+        named += [(f"the Scoped row `{r.get('operation', '')}`", r.get("runs", "")) for r in inst.fields.get("scoped") or ()]
+        for where, cell in named:
+            path = reference(cell)
+            if not path or find(root, path):
+                continue
+            if library and "/" not in path:
+                out.append(Violation(inst.path, "link-unresolved", f"{where} names `{path}`, which is no skill in `{HOST_SKILLS}/` or in `{library}/skills/`", "name a skill the host or its library holds, or the file by its path, such as `skills/principle-prove-it-works/SKILL.md`"))
+            elif library:
+                out.append(Violation(inst.path, "link-unresolved", f"{where} names `{path}`, which is no file in the host or in `{library}/`", f"name the file by its path from the host's root or from `{library}/`, such as `skills/principle-prove-it-works/SKILL.md`"))
+            else:
+                notes.append(Note(inst.path, f"{where} names `{path}`, which is not in the host, and the host has no library copy to find it in"))
+    return out, notes
