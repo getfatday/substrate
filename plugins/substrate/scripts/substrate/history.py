@@ -33,6 +33,13 @@ def _git(root: Path, *args: str, stdin: bytes | None = None) -> bytes:
     return result.stdout
 
 
+def readable(root: Path, rev: str) -> str:
+    """The root's path in its work tree, once git has read rev there as a commit. Raises NoBase when it cannot."""
+    prefix = _git(root, "rev-parse", "--show-prefix").decode().strip()
+    _git(root, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
+    return prefix
+
+
 def renames(root: Path, rev: str) -> dict[str, str]:
     """New path -> old path for each file git sees renamed between rev and the working tree."""
     out = _git(root, "diff", "--no-ext-diff", "--name-status", "-M", "-z", "--relative", rev, "--").decode()
@@ -57,8 +64,7 @@ def files(root: Path, rev: str) -> list[str]:
 def at(root: Path, rev: str, paths: Iterable[str]) -> Base:
     """Each path's text at rev. Raises NoBase when git cannot read rev from the root."""
     root = root.resolve()
-    prefix = _git(root, "rev-parse", "--show-prefix").decode().strip()
-    _git(root, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
+    prefix = readable(root, rev)
     moved = renames(root, rev)
     paths = list(paths)
     query = "".join(f"{rev}:{prefix}{moved.get(p, p)}\n" for p in paths).encode()

@@ -74,6 +74,8 @@ def check(root: Path, manifest_path: Path, paths: tuple[Path, ...] = (), base: s
     missing = next((p for p in paths if not p.exists()), None)
     if missing:
         raise NoPath(bind.display(missing.resolve(), root))
+    if base:  # read here, since the rules below read it only when a file or a collection needs it
+        history.readable(root, base)
     manifest, found = bind.load_manifest(manifest_path.resolve(), root)
     if manifest is None:
         return Report(tuple(sorted(found)), (), ())
