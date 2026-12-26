@@ -4,7 +4,7 @@ Follow `.substrate/library/workflow.claude-code/skills/workflow/playbooks/hillcl
 
 A hillclimb's attempts, one row each: the hypothesis, the change, the metric before and after, the tests and the verdict.
 
-1. Name the file: `decision.tsv` in the work folder, gitignored. A host binds `**/decision.tsv` to it by default, so `check`, the guard and lint see it there; elsewhere the last step checks it by name.
+1. Name the file: `attempts.tsv` in the work folder, gitignored. A host binds `**/attempts.tsv` to it by default, so `check`, the guard and lint see it there; elsewhere the last step checks it by name.
 2. Write its first row from this template, the header, exactly as it stands. Then write one row per record, one tab between cells, and no tab or line break inside a cell.
 
    ```tsv

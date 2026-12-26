@@ -10,4 +10,4 @@ Verify every output by checking the real thing directly: run the feature, read t
 
 For a file of a kind the repository defines, the real artifact is the file and the proof is `substrate check` on it, exiting clean. Rereading what you wrote is a self-report, and a check of the folder you expected it in proves nothing about the file.
 
-Script the check when you can. A deterministic script that reruns the comparison beats a one-time look. Keep its output where the human can see it, and commit it only when the trail must be auditable later.
+Script the check when you can. A deterministic script that reruns the comparison beats a one-time look. Keep its output where the human can see it, and commit it only when it must be auditable later.

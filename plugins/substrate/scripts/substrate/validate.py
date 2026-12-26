@@ -278,6 +278,80 @@ def lines_max(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
         yield Violation(inst.path, "lines-max", f"the body runs {inst.lines} lines, past {kind.name}'s {kind.lines_max}", f"cut the body to {kind.lines_max} lines, or move the long part to a file or a comment it links to")
 
 
+# A plan's section for one PR, and the line in it that names the PRs it waits for: with or without a
+# checkbox or bold, and run on over indented lines.
+STEP = re.compile(r"^## PR[ -]#?([\w.-]+)", re.M)
+WAITS = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?(?:\[[ xX]\][ \t]*)?\**Depends on\**:\**[ \t]*(.*(?:\n[ \t]+[^\s*+-].*)*)", re.M | re.I)
+WAITS_FOR_NONE = frozenset(("trunk", "main", "master", "nothing", "none", "-", "\N{EN DASH}", "\N{EM DASH}"))
+
+
+def _waits(line: str, known: Collection[str]) -> Iterator[str]:
+    """The ids a `Depends on:` line names. A word is one when it is a PR of the plan or follows `PR`. A
+    word alone is one too when it looks like an id, with a capital, a digit or a hyphen in it, so that a
+    typing error is found. The rest is prose, and so is a list that a phrase begins, such as "the
+    owner's answers to Q1 and Q2". `#26` is a pull request outside the plan."""
+    by_case = {i.casefold(): i for i in known}
+    line = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line)
+    for phrase in re.split(r"[,;\n]", re.sub(r"\([^)]*\)", "", re.sub(r"[`*\"]", "", line))):
+        prose = False
+        for part in re.split(r"[&+/]|\band\b|\bor\b", phrase.replace("n/a", "none").replace("N/A", "none")):
+            words = [w.rstrip(".:") for w in part.split()]
+            for n, raw in enumerate(words):
+                word = re.sub(r"^PR-", "", raw).lstrip("#")
+                alone = len(words) == 1 and not prose
+                if word in known:
+                    yield word
+                elif alone and word.casefold() in by_case:
+                    yield by_case[word.casefold()]
+                elif word and word.casefold() not in WAITS_FOR_NONE and not re.fullmatch(r"#\d+", raw) and (
+                    n > 0 and words[n - 1] in ("PR", "PRs") or alone and re.search(r"[A-Z\d-]", word)
+                ):
+                    yield word
+            prose = prose or len(words) > 1 and words[0] not in ("PR", "PRs")
+
+
+def _labels(prose: str, word: str) -> bool:
+    """Whether a line of the plan opens with this word as its label, as an open question `Q1` does. A
+    PR may wait for one of those too."""
+    return re.search(rf"^[ \t]*(?:[-*+|#]+[ \t]*|\d+\.[ \t]+)?(?:\[[ xX]\][ \t]*)?\**{re.escape(word)}\b(?!-)", prose, re.M) is not None
+
+
+def depends_on(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
+    """Each `## PR <id>` section has an id of its own and says what it waits for, each PR it waits for
+    has a section, and no PR waits for itself, directly or through others. One violation for each
+    fault, and one for the first loop."""
+    starts = list(STEP.finditer(inst.prose))
+    ends = [h.start() for h in re.finditer(r"^## ", inst.prose, re.M)] + [len(inst.prose)]
+    known = {m[1] for m in starts}
+    waits: dict[str, list[str]] = {}
+    for m in starts:
+        lines = [line for line in WAITS.findall(inst.prose[m.end():next(e for e in ends if e > m.start())]) if line.strip()]
+        if m[1] in waits:
+            yield Violation(inst.path, "depends-on", f"two sections are `## PR {m[1]}`", "give each PR an id of its own")
+        if not lines:
+            yield Violation(inst.path, "depends-on", f"PR {m[1]} does not say what it waits for", "add `- [ ] Depends on: <the PR ids it waits for, or trunk>`")
+        waits.setdefault(m[1], []).extend(i for line in lines for i in _waits(line, known))
+    for step, ids in waits.items():
+        for i in ids:
+            if i not in waits and not _labels(inst.prose, i):
+                yield Violation(inst.path, "depends-on", f"PR {step} waits for `{i}`, and the plan has no `## PR {i}` section", f"name one of {', '.join(waits)}, or trunk")
+    done: set[str] = set()
+    for step in waits:
+        path, stack = [], [(step, False)]
+        while stack:
+            at, left = stack.pop()
+            if left:
+                path.pop()
+                done.add(at)
+            elif at in path:
+                loop = path[path.index(at):] + [at]
+                yield Violation(inst.path, "depends-on", f"PRs wait for each other: {' waits for '.join(loop)}", "drop one of these from its `Depends on:` line, since none of them can start")
+                return
+            elif at not in done:
+                path.append(at)
+                stack += [(at, True), *((i, False) for i in waits[at] if i in waits)]
+
+
 def _link_values(inst: Instance, kind: Kind) -> Iterator[tuple[Field, str]]:
     for f in kind.links:
         value = inst.fields.get(f.name)
@@ -424,6 +498,7 @@ RULES: dict[str, Check] = {
     "section-order": section_order,
     "sections-closed": sections_closed,
     "lines-max": lines_max,
+    "depends-on": depends_on,
     "link-unresolved": link_unresolved,
     "bundle-path-unresolved": bundle_path_unresolved,
     "status-transition": status_transition,
