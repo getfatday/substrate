@@ -1,4 +1,10 @@
+---
+type: resume-note
+---
+
 # Resume: <the work, in a few words>
+
+Plan: [<the plan's title>](https://github.com/<owner>/<repo>/blob/<default branch>/<the plan's path>) <Drop this line when no plan holds the work.>
 
 ## Goal
 

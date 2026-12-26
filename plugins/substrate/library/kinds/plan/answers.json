@@ -1,14 +1,19 @@
 {
   "name": "plan",
   "description": "A multi-phase plan: what changes, its PRs in landing order with their boxes, and what stays unproven.",
-  "purpose": "A plan is the file multi-phase-plan step 3 writes from `skills/workflow/templates/plan.md` before any PR starts. Each PR is a `## PR <id>: <subject>` section of boxes: Depends on, Files, Change, Result, Unit, Live and Perf. Session pickup reads its `status` and its unchecked boxes as the work still pending. No collection binds a plan (D89): the playbook checks the file it wrote by name, wherever it sits. figure-it-out's phase list is not a plan; it stays in its decision log (D88). The status only moves forward (D98): a plan that changes after its go is a new plan file.",
+  "purpose": "A plan is the file multi-phase-plan step 3 writes from `skills/workflow/templates/plan.md` before any PR starts. Each PR is a `## PR <id>: <subject>` section of boxes: Depends on, Files, Change, Result, Unit, Live and Perf. Session pickup reads its `status` and its unchecked boxes as the work still pending. The template's `type: plan` line names the kind wherever the file sits, so `check`, the guard, lint and events see it outside the default folder too. figure-it-out's phase list is not a plan; it stays in its decision log (D88). The status only moves forward (D98): a plan that changes after its go is a new plan file. Each PR section names its description on a `Description:` line, and the eval that gates a PR is named on an `Eval:` line. A link names its file by its GitHub URL, which a PR body posted to the forge needs, or by its path, and `check` reports one whose file was moved, renamed or deleted (D152).",
   "writer": "skills/workflow/playbooks/multi-phase-plan.md",
   "template": "skills/workflow/templates/plan.md",
+  "files": ["docs/plans/*.md"],
   "naming": "`docs/plans/<slug>.md` by default, or wherever the repository keeps its plans",
   "fields": [
     {"name": "status", "type": "enum", "required": true, "values": ["draft", "approved", "in-progress", "done"], "about": "Where the plan stands."},
     {"name": "approved-by", "type": "string", "about": "Who gave the go to execute it."},
-    {"name": "approved-on", "type": "date", "about": "The day of the go."}
+    {"name": "approved-on", "type": "date", "about": "The day of the go."},
+    {"name": "prs", "type": "links", "target": "pr-description", "pattern": "^Description: (\\[[^\\]]*\\]\\([^)<>\\s]+\\))", "about": "Each PR's description: the link on the `Description:` line of its PR section, which Opening a PR writes."},
+    {"name": "eval", "type": "link", "target": "eval-result", "pattern": "^Eval: (\\[[^\\]]*\\]\\([^)<>\\s]+\\))", "about": "The preregistration of the eval that gates a PR: the link on the `Eval:` line."},
+    {"name": "supersedes", "type": "link", "target": "plan", "about": "The plan this one replaces, as a wikilink from the root."},
+    {"name": "superseded-by", "type": "link", "target": "plan", "about": "The plan that replaces this one, as a wikilink from the root."}
   ],
   "sections": [
     {"heading": "What changes", "required": true, "about": "What the plan changes and why, and what stays as it is."},

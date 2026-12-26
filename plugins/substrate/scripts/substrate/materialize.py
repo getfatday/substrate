@@ -11,8 +11,9 @@ Under HOST it writes:
     .substrate/hooks/       the git pre-commit hook, which runs `check --staged`
     .substrate/kinds/       the library kinds. With the library come the workflow's kinds too
                             (model.WORKFLOW_KINDS), each with its operations in kinds/<name>/, which
-                            the manifest registers with no collection (D89), so its playbooks check
-                            a file by name with `check --as`. A kind the host already registers under
+                            the manifest registers and binds to its default folders (D151), such
+                            as `docs/plans/*.md` for a plan, unless a file the host holds there
+                            would be typed (D89). A kind the host already registers under
                             one of those names is the host's: the run keeps it, registers none of
                             the library's under that name, and says so (D91)
     .substrate/adapters/    the harness adapters but Claude Code's, whose folder gets each kind's skill
@@ -97,10 +98,10 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 
-from . import bind, cli, githooks, index, kindskill, parse, provenance, rendered
+from . import bind, cli, define, githooks, index, kindskill, parse, provenance, rendered
 from .adapt import RenderError
 from .index import HIDE
-from .model import BUILTIN, SCHEMA_VERSION, WORKFLOW_KINDS, Manifest
+from .model import BUILTIN, SCHEMA_VERSION, WORKFLOW_KINDS, Manifest, folder_index
 from .provenance import BUNDLE, Provenance, StampError, Tier
 from .validate import PATH
 
@@ -492,11 +493,27 @@ def _vendor(a: Artifact, owned: tuple[str, ...], index: dict[Path, str]) -> None
         a.files[rel] = _rewrite(text, where, name).encode()
 
 
-def _starter(substrate: Source, kinds: tuple[str, ...], collections: list[tuple[str, str]]) -> Artifact:
-    """A starter manifest: each collection binds a materialized file, so none is unmatched."""
+def defaults(host: Path, have: Manifest | None, kinds: list[str]) -> tuple[list[tuple[str, str]], list[str]]:
+    """The default collections of the workflow kinds in `kinds` that the host's manifest `have`
+    lacks, and the folder indexes its ignore list needs for them (D151). Each kind's globs are the
+    `files` of its answers, which define renders into the kind. A glob is left out when the manifest
+    binds or ignores its files already, or when a file the host holds would bind to it, its folder
+    index aside: binding never types a file the host had (D89)."""
+    globs = [(g, k) for k in kinds for g in json.loads((SUBSTRATE / "library" / "kinds" / k / "answers.json").read_text(encoding="utf-8")).get("files", [])]
+    globs = [(g, k) for g, k in globs if have is None or not bind.placed(have, define._sample(g))]
+    if not globs:
+        return [], []
+    held = [p for p, _ in bind.walk(host, [bind.glob_regex(g) for g in (have.ignore if have else ())], (".md", ".tsv"))]
+    add = [(g, k) for g, k in globs if not any(bind.binds(bind.glob_regex(g), g, p) and p != folder_index(g) for p in held)]
+    return add, [i for g, _ in add if (i := folder_index(g)) and not (have and i in have.ignore)]
+
+
+def _starter(substrate: Source, kinds: tuple[str, ...], collections: list[tuple[str, str]], ignore: list[str]) -> Artifact:
+    """A starter manifest: each collection binds a materialized file or is a workflow kind's default, so none is unmatched."""
     text = "\n".join([
         "---",
         f"schema-version: {SCHEMA_VERSION}",
+        *([f"ignore: [{', '.join(ignore)}]"] if ignore else []),
         "---",
         "",
         "# Substrate",
@@ -539,8 +556,10 @@ def manifest(host: Path, b: Build, entries: list[str], now: str, text: str | Non
     """The host's manifest, given the artifact entries the host will hold.
 
     A host without one gets a starter. Otherwise the host owns it, and a run only appends: each
-    STARTER collection that matches an entry the host's collections neither bind nor ignore, and
-    its kind's row when the Kinds table lacks it. No line the host wrote changes. A manifest still
+    STARTER collection that matches an entry the host's collections neither bind nor ignore, each
+    default collection of a workflow kind the run brings (defaults()), with its folder index added
+    to `ignore`, and its kind's row when the Kinds table lacks it. No line the host wrote changes
+    but its `ignore` list, which only grows. A manifest still
     as Substrate wrote it is stamped again, so it stays recognizably Substrate's. A skill that comes
     with the library (HOST_SKILLS) asks for no collection: the collection would bind nothing once
     the host drops the library, and `check` fails a collection whose kind had files at HEAD.
@@ -552,12 +571,14 @@ def manifest(host: Path, b: Build, entries: list[str], now: str, text: str | Non
     wanted = [(g, k) for g, k in STARTER if any(bind.glob_regex(g).fullmatch(e) for e in entries)]
     path = host / MANIFEST
     if not path.exists():
-        return render(host, _starter(b.substrate, b.kinds, wanted), now)
+        bound, ignore = defaults(host, None, shipped)
+        return render(host, _starter(b.substrate, b.kinds, wanted + bound, ignore), now)
     have, _ = bind.load_manifest(path, host, text)
     if have is None:
         return [Step(MANIFEST, Action.KEEP, note="the host's; it does not load, so no collection was added")]
-    add = [(g, k) for g, k in wanted if any(bind.glob_regex(g).fullmatch(e) and not bind.placed(have, e) for e in entries)]
-    register = [k for k in shipped if k not in have.kinds]  # registered with no collection (D89)
+    bound, ignore = defaults(host, have, shipped)
+    add = [(g, k) for g, k in wanted if any(bind.glob_regex(g).fullmatch(e) and not bind.placed(have, e) for e in entries)] + bound
+    register = [k for k in shipped if k not in have.kinds]
     if not (add or register):
         return [Step(MANIFEST, Action.KEEP, note="the host's")]
     text = path.read_text(encoding="utf-8") if text is None else text
@@ -565,14 +586,14 @@ def manifest(host: Path, b: Build, entries: list[str], now: str, text: str | Non
         body, stamp = provenance.split(text, MANIFEST)
     except StampError:
         body, stamp = text, None
-    new = _append(body, "Collections", [{"glob": g, "kind": k} for g, k in add]) if add else body
-    kinds = sorted({k for _, k in add if k not in have.kinds and k not in BUILTIN}) + register
+    new = define._ignore(_append(body, "Collections", [{"glob": g, "kind": k} for g, k in add]) if add else body, ignore)
+    kinds = sorted({k for _, k in add if k not in have.kinds and k not in BUILTIN and k not in register}) + register
     if kinds:
         new = _append(new, "Kinds", [{"name": k, "path": f"kinds/{k}.md"} for k in kinds])
     if stamp is not None and provenance.digest({"manifest.md": body.encode()}) == stamp.source_hash:
         stamp = replace(stamp, factory_version=b.substrate.version, generated_at=now, source_hash=provenance.digest({"manifest.md": new.encode()}))
     data = provenance.stamp(new, stamp, MANIFEST) if stamp else new
-    note = "added " + ", ".join([*(f"`{g} | {k}`" for g, k in add), *(f"registered `{k}`" for k in kinds)])
+    note = "added " + ", ".join([*(f"`{g} | {k}`" for g, k in add), *(f"registered `{k}`" for k in kinds), *(f"ignored `{i}`" for i in ignore)])
     return [Step(MANIFEST, Action.WRITE, data.encode(), note=note)]
 
 

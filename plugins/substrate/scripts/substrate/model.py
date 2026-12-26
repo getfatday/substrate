@@ -17,8 +17,9 @@ from pathlib import Path
 SCHEMA_VERSION = 5
 
 
-# The kinds the workflow library ships, which every host that takes the library registers with no
-# collection, and its playbooks check by name with `check --as` (D89). Each is library/kinds/<name>.md,
+# The kinds the workflow library ships, which every host that takes the library registers and binds
+# to each kind's default folders (D151), and its playbooks check by name with `check --as` wherever a
+# file sits. Each is library/kinds/<name>.md,
 # written by define from library/kinds/<name>/answers.json.
 # Claude Code's built-in commands, their aliases and its bundled skills, as the commands reference
 # lists them on 2026-12-23 (https://code.claude.com/docs/en/commands). A project skill of one of

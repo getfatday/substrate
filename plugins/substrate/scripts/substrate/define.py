@@ -14,7 +14,10 @@ earlier one:
                                                        be {"glob", "path"}, the path a new file takes
                                                        from its fields, such as runbooks/{category}/{name}.md.
                                                        Optional: with none, no collection binds a file,
-                                                       and the operations run `check --as <name> <file>`
+                                                       and the operations run `check --as <name> <file>`.
+                                                       A library kind's globs are a host's defaults, which
+                                                       materialize writes (D151), and its operations still
+                                                       run `check --as`
       "typed": "Optional: true when a glob binds only the files whose `type:` names the kind, as a
                                                        document-plugin folder did (D135)",
       "naming": "Optional: how to name a new file.",
@@ -34,6 +37,8 @@ earlier one:
     }
 
 A field's type is string, enum, date, number, bool, link, links, list or mapping, read from frontmatter.
+A markdown kind's field with a `pattern` is read from the body instead: the regex runs over each line
+outside code fences, and its first group is the value, such as a `Plan:` line's link (D152).
 A tsv kind's fields are its columns instead, in order, each a string, enum, date, number or bool, and
 `pattern` is a regex each cell must match whole. A tsv kind has no sections, children or lifecycle,
 its globs bind `.tsv` files, and its folders get no `index.md`.
@@ -148,6 +153,7 @@ class Answers:
     writer: str = ""  # the playbook that writes a file of the kind, which create names first (M4); found() resolves it
     template: str = ""  # the file the create template is, from the host's root or its library; found() reads its text
     template_text: str = ""
+    by_name: bool = False  # its operations check a file with `check --as`, wherever it sits: a library kind, whose globs are a host's defaults (D151)
 
 
 def _take(data: object, where: str, keys: dict[str, type], required: tuple[str, ...] = ()) -> dict:
@@ -308,9 +314,7 @@ def parse_answers(data: object, manifest: Manifest, reserve: bool = True, hosted
         values = _strs(f["values"], f"{where}.values") if "values" in f else ()
         if any("," in v for v in values):
             raise DefineError(f"{where}.values cannot hold a comma")
-        if "pattern" in f and format is not Format.TSV:
-            raise DefineError(f"{where}.pattern is for a column of a tsv kind; a markdown kind's field is read from frontmatter")
-        source = Source.COLUMN if format is Format.TSV else Source.FRONTMATTER
+        source = Source.COLUMN if format is Format.TSV else Source.BODY if "pattern" in f else Source.FRONTMATTER
         try:
             fields.append(Field(f["name"], type_, f.get("required", False), source, _line(f["pattern"], f"{where}.pattern") if "pattern" in f else "", target=target, values=values))
         except ValueError as e:
@@ -444,8 +448,8 @@ def found(root: Path, a: Answers) -> Answers:
 
 
 def _check(a: Answers, file: str = "<file>") -> str:
-    """The command that checks one file of the kind: `check`, or `check --as` for a kind no collection binds."""
-    return f"{CHECK} {file}" if a.files else f"{CHECK} --as {a.kind.name} {file}"
+    """The command that checks one file of the kind: `check`, or `check --as` for a kind no collection binds or a library kind."""
+    return f"{CHECK} {file}" if a.files and not a.by_name else f"{CHECK} --as {a.kind.name} {file}"
 
 
 def _table(header: tuple[str, ...], rows: list[tuple[str, ...]], keep: int) -> list[str]:
@@ -483,7 +487,7 @@ def render_kind(a: Answers) -> str:
     k = a.kind
     labels = {f: label for f, _, label, _ in kindskill.OPERATIONS}
     ops = [(labels[f], f) for f in kindskill.operations(k)]
-    fields = [(f.name, f.type.value, "yes" if f.required else "no", f.pattern, f.target, ", ".join(f.values)) for f in k.fields]
+    fields = [(f.name, f.type.value, "yes" if f.required else "no", f.source.value if f.source is Source.BODY else "", f.pattern, f.target, ", ".join(f.values)) for f in k.fields]
     head = ["---", f"name: {k.name}"] + ([f"extends: {k.extends}"] if k.extends else []) + ([f"display: {_scalar(k.display)}"] if k.display else []) + [f"description: {json.dumps(k.description, ensure_ascii=False)}"]
     if k.lifecycle and k.lifecycle.field != "status":
         head.append(f"status-field: {k.lifecycle.field}")
@@ -500,7 +504,7 @@ def render_kind(a: Answers) -> str:
         "",
         a.purpose or k.description,
         "",
-        (f"Files: {_either(a.files, 'and')}. To work on one, read the operation beside this file:" if a.files else f"No collection binds a file of this kind, so `check` alone reads none: `{_check(a)}` checks one, wherever it is. To work on one, read the operation beside this file:"),
+        (f"A host binds {_either(a.files, 'and')} to it by default (D151), and `{_check(a)}` checks one wherever it is. To work on one, read the operation beside this file:" if a.by_name else f"Files: {_either(a.files, 'and')}. To work on one, read the operation beside this file:" if a.files else f"No collection binds a file of this kind, so `check` alone reads none: `{_check(a)}` checks one, wherever it is. To work on one, read the operation beside this file:"),
         "",
         *(f"- {what}: `{k.name}/{file}`" for what, file in ops),
     ]
@@ -508,9 +512,9 @@ def render_kind(a: Answers) -> str:
         body[-1 - len(ops):] = [f"It extends `{k.extends}`: it keeps every check and every step of `{k.extends}`, and adds what this file says. To work on one, read `{k.extends}`'s operations, beside its kind file."]
     if k.fields:
         if k.format is Format.TSV:
-            body += ["", "## Fields", "", "Each row is a column of the file, in order, and the file's first row names them exactly.", "", *_table(("name", "type", "required", "pattern", "target", "values"), fields, 3)]
+            body += ["", "## Fields", "", "Each row is a column of the file, in order, and the file's first row names them exactly.", "", *_table(("name", "type", "required", "source", "pattern", "target", "values"), fields, 3)]
         else:
-            body += ["", "## Fields", "", *_table(("name", "type", "required", "pattern", "target", "values"), fields, 3)]
+            body += ["", "## Fields", "", *_table(("name", "type", "required", "source", "pattern", "target", "values"), fields, 3)]
     if k.sections:
         body += ["", "## Sections", "", *_table(("heading", "required", "file", "kind"), [(s.heading, "yes" if s.required else "no", s.file, s.kind) for s in k.sections], 2)]
     if k.lifecycle:
@@ -574,7 +578,7 @@ def _template(a: Answers) -> tuple[str, list[str]]:
     if a.template_text:
         return step, ["```markdown", *a.template_text.split("\n"), "```"]
     template = ["```markdown"]
-    required = [f"{f.name}: {_value(f, a)}" for f in k.fields if f.required]
+    required = [f"{f.name}: {_value(f, a)}" for f in k.fields if f.required and f.source is Source.FRONTMATTER]
     if a.typed:  # a typed glob binds only a file that names its kind, so a new file names it first (D144)
         required.insert(0, f"{a.discriminator}: {k.name}")
     if required:
@@ -601,7 +605,9 @@ def _limits(k: Kind) -> list[str]:
 def render_create(a: Answers) -> str:
     k = a.kind
     step, template = _template(a)
-    if a.files:
+    if a.by_name:
+        steps = [f"Name the file: {a.naming}. A host binds {_either(a.files, 'and')} to it by default, so `check`, the guard and lint see it there; elsewhere the last step checks it by name.", step]
+    elif a.files:
         placed = [a.paths[g] for g in a.files if g in a.paths]
         where = a.naming or (f"{_either(tuple(placed), 'or')}, each `{{field}}` replaced by that field's value" if placed else f"a path that matches {_either(a.files, 'or')}")
         names = f" and its `{a.discriminator}:` line names `{k.name}`" if a.typed else ""
@@ -638,7 +644,8 @@ def render_edit(a: Answers) -> str:
         ]
         lines = [f"# Edit a {_lower(k.title)}", "", "The columns and their meaning are in `create.md` beside this file.", ""]
         return "\n".join(lines + [f"{n}. {s}" for n, s in enumerate(steps, 1)]) + "\n"
-    steps = [f"Keep the frontmatter to these fields: {', '.join(f'`{f.name}`' for f in k.fields)}. `check` refuses any other key." if k.fields else "Add no frontmatter. `check` refuses any key."]
+    keys = [f for f in k.fields if f.source is Source.FRONTMATTER]
+    steps = [f"Keep the frontmatter to these fields: {', '.join(f'`{f.name}`' for f in keys)}. `check` refuses any other key." if keys else "Add no frontmatter. `check` refuses any key."]
     required = [s.heading for s in k.sections if s.required]
     if required:
         steps.append(f"Keep every required section: {', '.join(required)}. Rename or remove one only after you change the kind.")
@@ -646,6 +653,10 @@ def render_edit(a: Answers) -> str:
     for f in k.fields:
         if f.target:
             target = "file of any kind" if f.target == ANY_KIND else f.target
+            if f.source is Source.BODY:
+                which = "the link" if f.type is FieldType.LINK else "each link"
+                steps.append(f"`{f.name}` is {which} on a line that matches `{f.pattern}`, to a `{target}` file by its GitHub URL or its path. When you move or rename that file, change the link. `check` reports a link that names no `{target}`.")
+                continue
             what = f"a {target} by its file name" if f.type is FieldType.LINK else f"{target} records by their file names"
             steps.append(f"`{f.name}` names {what}, without `.md`. A name that matches no file is reported by `check`.")
     if k.lifecycle:
@@ -678,7 +689,7 @@ def render_transition(a: Answers) -> str:
         f"1. Read the file's `{life.field}`.",
         f"2. Find the row from it to the {life.field} you want. If there is none, change nothing, and tell the user which moves the current {life.field} allows.",
         f"3. Change only the `{life.field}:` line, and what the row's `when` asks for.",
-        f"4. Run `{CHECK} <file>`. `status-transition` compares the file with the last commit, and refuses a {life.field} that no chain of rows reaches." if a.files else f"4. Run `{_check(a)}`. It checks the file as it stands and has no history to compare, so make only a move a row above allows.",
+        f"4. Run `{CHECK} <file>`. `status-transition` compares the file with the last commit, and refuses a {life.field} that no chain of rows reaches." if a.files and not a.by_name else f"4. Run `{_check(a)}`. It checks the file as it stands and has no history to compare, so make only a move a row above allows.",
     ]
     return "\n".join(lines) + "\n"
 
@@ -1063,8 +1074,7 @@ def library(answers: Path) -> dict[Path, str]:
     if own is None:
         raise DefineError("Substrate's own manifest does not load")
     a = found(SUBSTRATE, parse_answers(data, dataclasses.replace(own, kinds={k: v for k, v in own.kinds.items() if k != name}), reserve=False))
-    if a.files:
-        raise DefineError(f"{name}: a library kind binds no files (D89); leave out `files`")
+    a = dataclasses.replace(a, by_name=True)
     if a.writer.startswith(validate.SHIPPED + "/"):
         a = dataclasses.replace(a, writer=validate.LIBRARY_COPY + a.writer.removeprefix(validate.SHIPPED))
     renders = {"create.md": render_create, "edit.md": render_edit, "transition.md": render_transition}

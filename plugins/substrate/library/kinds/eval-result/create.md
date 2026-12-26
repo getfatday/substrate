@@ -4,13 +4,19 @@ Follow `.substrate/library/workflow.claude-code/skills/workflow/playbooks/eval.m
 
 An eval's preregistration, frozen before the first run: the variants, tasks, cells, checks, exclusion rule and promote threshold.
 
-1. Name the file: the operator's own folder for the eval, outside the repository and out of every candidate's sight. No collection binds it, so it may sit anywhere, outside the repository too.
+1. Name the file: `docs/evals/<slug>.md` by default, a folder no candidate's working folder holds, or the operator's own folder outside the repository. A host binds `docs/evals/*.md` to it by default, so `check`, the guard and lint see it there; elsewhere the last step checks it by name.
 2. Write it from this template. Replace every `<...>` and keep the quotes around it. Add an optional field only when you have its value.
 
    ```markdown
+   ---
+   type: eval-result
+   ---
+
    # Preregistration: <the variant under test>
 
    <Frozen before the first run. Log a later deviation as a new dated section at the end, and never edit the sections below.>
+
+   Plan: [<the plan's title>](https://github.com/<owner>/<repo>/blob/<default branch>/<the plan's path>) <Drop this line when no plan holds the eval.>
 
    ## Variants
 
@@ -41,7 +47,14 @@ An eval's preregistration, frozen before the first run: the variants, tasks, cel
    <The result that promotes, trims or rejects the variant, and the gap inside noise that reads as inconclusive.>
    ```
 
-3. Run `python3 .substrate/substrate check --as eval-result <file>` and fix each line it prints.
+3. If the file's folder holds an `index.md`, add `- [<title>](<file name>)` for it under `## Contents` in its folder's `index.md`.
+4. Run `python3 .substrate/substrate check --as eval-result <file>` and fix each line it prints.
+
+## Fields
+
+| field | required | value | holds |
+|---|---|---|---|
+| plan | no | a plan, matching `^Plan: (\[[^\]]*\]\([^)<>\s]+\))` | The plan the file follows: the link on its `Plan:` line, by the plan's GitHub URL or its path. |
 
 ## Sections
 

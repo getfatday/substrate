@@ -8,9 +8,9 @@ triggers: ["attempt-log", "decision.tsv"]
 
 # Attempt log
 
-Hillclimb step 3 keeps the log, one row per attempt, and reads it before each one. Its columns are hillclimb's own, with no `ts`, so it is a kind of its own beside `decision-log` (D87). It is gitignored, so no collection binds it (D89).
+Hillclimb step 3 keeps the log, one row per attempt, and reads it before each one. Its columns are hillclimb's own, with no `ts`, so it is a kind of its own beside `decision-log` (D87). It is gitignored, and `check` reads the working tree, so the log is checked though git never holds it.
 
-No collection binds a file of this kind, so `check` alone reads none: `python3 .substrate/substrate check --as attempt-log <file>` checks one, wherever it is. To work on one, read the operation beside this file:
+A host binds `**/decision.tsv` to it by default (D151), and `python3 .substrate/substrate check --as attempt-log <file>` checks one wherever it is. To work on one, read the operation beside this file:
 
 - Create one: `attempt-log/create.md`
 - Edit one: `attempt-log/edit.md`

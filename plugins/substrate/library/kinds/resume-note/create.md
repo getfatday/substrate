@@ -4,11 +4,17 @@ Follow `.substrate/library/workflow.claude-code/skills/workflow/playbooks/pause-
 
 The note a pause leaves for the next session: the goal, where the work stopped, what is done, what comes next, the key files and the gotchas.
 
-1. Name the file: `RESUME.md` at the repository's root, or `/tmp/<slug>-resume.md` for the note a compaction leaves. No collection binds it, so it may sit anywhere, outside the repository too.
+1. Name the file: `RESUME.md` at the repository's root, or `/tmp/<slug>-resume.md` for the note a compaction leaves. A host binds `RESUME.md` to it by default, so `check`, the guard and lint see it there; elsewhere the last step checks it by name.
 2. Write it from this template. Replace every `<...>` and keep the quotes around it. Add an optional field only when you have its value.
 
    ```markdown
+   ---
+   type: resume-note
+   ---
+
    # Resume: <the work, in a few words>
+
+   Plan: [<the plan's title>](https://github.com/<owner>/<repo>/blob/<default branch>/<the plan's path>) <Drop this line when no plan holds the work.>
 
    ## Goal
 
@@ -35,7 +41,14 @@ The note a pause leaves for the next session: the goal, where the work stopped, 
    <What would trip a cold start: a failing test, a decision still open, a trap in the code. Write "None found." when there is none.>
    ```
 
-3. Run `python3 .substrate/substrate check --as resume-note <file>` and fix each line it prints.
+3. If the file's folder holds an `index.md`, add `- [<title>](<file name>)` for it under `## Contents` in its folder's `index.md`.
+4. Run `python3 .substrate/substrate check --as resume-note <file>` and fix each line it prints.
+
+## Fields
+
+| field | required | value | holds |
+|---|---|---|---|
+| plan | no | a plan, matching `^Plan: (\[[^\]]*\]\([^)<>\s]+\))` | The plan the file follows: the link on its `Plan:` line, by the plan's GitHub URL or its path. |
 
 ## Sections
 

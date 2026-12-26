@@ -1,10 +1,14 @@
 {
   "name": "eval-result",
   "description": "An eval's preregistration, frozen before the first run: the variants, tasks, cells, checks, exclusion rule and promote threshold.",
-  "purpose": "The Eval playbook's step 1 writes it from `skills/workflow/templates/eval-result.md`, in a folder no candidate sees. Its only rule is `section-required` (D95): written from the template, it catches a preregistration that drops a part. It has no lifecycle and no freeze rule (D94); the template's first line asks for a deviation as a new dated section at the end. No collection binds it (D89).",
+  "purpose": "The Eval playbook's step 1 writes it from `skills/workflow/templates/eval-result.md`, in a folder no candidate sees. Its only rule is `section-required` (D95): written from the template, it catches a preregistration that drops a part. It has no lifecycle and no freeze rule (D94); the template's first line asks for a deviation as a new dated section at the end. The template's `type: eval-result` line names the kind wherever the file sits. A preregistration a plan holds names it on a `Plan:` line. A link names its file by its GitHub URL, which a PR body posted to the forge needs, or by its path, and `check` reports one whose file was moved, renamed or deleted (D152).",
   "writer": "skills/workflow/playbooks/eval.md",
   "template": "skills/workflow/templates/eval-result.md",
-  "naming": "the operator's own folder for the eval, outside the repository and out of every candidate's sight",
+  "files": ["docs/evals/*.md"],
+  "naming": "`docs/evals/<slug>.md` by default, a folder no candidate's working folder holds, or the operator's own folder outside the repository",
+  "fields": [
+    {"name": "plan", "type": "link", "target": "plan", "pattern": "^Plan: (\\[[^\\]]*\\]\\([^)<>\\s]+\\))", "about": "The plan the file follows: the link on its `Plan:` line, by the plan's GitHub URL or its path."}
+  ],
   "sections": [
     {"heading": "Variants", "required": true, "about": "The variant and the unmodified control arm, each by file and hash."},
     {"heading": "Tasks", "required": true, "about": "Each task with its organic prompt."},

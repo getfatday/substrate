@@ -4,13 +4,15 @@ Follow `.substrate/library/workflow.claude-code/skills/workflow/playbooks/openin
 
 A pull request's body: why, what changed, scope, tradeoffs, blast radius and verification, in that order, under 40 lines.
 
-1. Name the file: the file `gh pr create --body-file` reads, wherever the run puts it. No collection binds it, so it may sit anywhere, outside the repository too.
+1. Name the file: `docs/prs/<branch>.md` by default, the file `gh pr create --body-file` reads. A host binds `docs/prs/*.md` to it by default, so `check`, the guard and lint see it there; elsewhere the last step checks it by name.
 2. Write it from this template. Replace every `<...>` and keep the quotes around it. Add an optional field only when you have its value. Add no `##` heading the Sections table does not list. Keep the sections in the order the table lists them. Keep the body to 40 lines; move a long part to a file it links to.
 
    ```markdown
    <Keep a section only when it has something to say, in this order, and keep the body under 40 lines.>
 
    ## Why
+
+   Plan: [<the plan's title>](https://github.com/<owner>/<repo>/blob/<default branch>/<the plan's path>), PR <id>. <Drop this line when no plan holds the PR.>
 
    <Why the change is needed, in a sentence or two.>
 
@@ -35,7 +37,14 @@ A pull request's body: why, what changed, scope, tradeoffs, blast radius and ver
    <What you ran, and what it showed.>
    ```
 
-3. Run `python3 .substrate/substrate check --as pr-description <file>` and fix each line it prints.
+3. If the file's folder holds an `index.md`, add `- [<title>](<file name>)` for it under `## Contents` in its folder's `index.md`.
+4. Run `python3 .substrate/substrate check --as pr-description <file>` and fix each line it prints.
+
+## Fields
+
+| field | required | value | holds |
+|---|---|---|---|
+| plan | no | a plan, matching `^Plan: (\[[^\]]*\]\([^)<>\s]+\))` | The plan the file follows: the link on its `Plan:` line, by the plan's GitHub URL or its path. |
 
 ## Sections
 
