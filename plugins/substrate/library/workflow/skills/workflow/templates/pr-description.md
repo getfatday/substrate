@@ -2,6 +2,8 @@
 
 ## Why
 
+Plan: [<the plan's title>](https://github.com/<owner>/<repo>/blob/<default branch>/<the plan's path>), PR <id>. <Drop this line when no plan holds the PR.>
+
 <Why the change is needed, in a sentence or two.>
 
 ## What changed

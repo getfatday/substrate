@@ -1,6 +1,12 @@
+---
+type: eval-result
+---
+
 # Preregistration: <the variant under test>
 
 <Frozen before the first run. Log a later deviation as a new dated section at the end, and never edit the sections below.>
+
+Plan: [<the plan's title>](https://github.com/<owner>/<repo>/blob/<default branch>/<the plan's path>) <Drop this line when no plan holds the eval.>
 
 ## Variants
 

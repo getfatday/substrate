@@ -1,15 +1,15 @@
 ---
 name: plan
 description: "A multi-phase plan: what changes, its PRs in landing order with their boxes, and what stays unproven."
-rules: [field-required, field-type, field-unknown, section-required, status-transition]
+rules: [field-required, field-type, field-unknown, section-required, link-unresolved, status-transition]
 triggers: ["plan"]
 ---
 
 # Plan
 
-A plan is the file multi-phase-plan step 3 writes from `skills/workflow/templates/plan.md` before any PR starts. Each PR is a `## PR <id>: <subject>` section of boxes: Depends on, Files, Change, Result, Unit, Live and Perf. Session pickup reads its `status` and its unchecked boxes as the work still pending. No collection binds a plan (D89): the playbook checks the file it wrote by name, wherever it sits. figure-it-out's phase list is not a plan; it stays in its decision log (D88). The status only moves forward (D98): a plan that changes after its go is a new plan file.
+A plan is the file multi-phase-plan step 3 writes from `skills/workflow/templates/plan.md` before any PR starts. Each PR is a `## PR <id>: <subject>` section of boxes: Depends on, Files, Change, Result, Unit, Live and Perf. Session pickup reads its `status` and its unchecked boxes as the work still pending. The template's `type: plan` line names the kind wherever the file sits, so `check`, the guard, lint and events see it outside the default folder too. figure-it-out's phase list is not a plan; it stays in its decision log (D88). The status only moves forward (D98): a plan that changes after its go is a new plan file. Each PR section names its description on a `Description:` line, and the eval that gates a PR is named on an `Eval:` line. A link names its file by its GitHub URL, which a PR body posted to the forge needs, or by its path, and `check` reports one whose file was moved, renamed or deleted (D152).
 
-No collection binds a file of this kind, so `check` alone reads none: `python3 .substrate/substrate check --as plan <file>` checks one, wherever it is. To work on one, read the operation beside this file:
+A host binds `docs/plans/*.md` to it by default (D151), and `python3 .substrate/substrate check --as plan <file>` checks one wherever it is. To work on one, read the operation beside this file:
 
 - Create one: `plan/create.md`
 - Edit one: `plan/edit.md`
@@ -17,11 +17,15 @@ No collection binds a file of this kind, so `check` alone reads none: `python3 .
 
 ## Fields
 
-| name | type | required | values |
-|---|---|---|---|
-| status | enum | yes | draft, approved, in-progress, done |
-| approved-by | string | no | |
-| approved-on | date | no | |
+| name | type | required | source | pattern | target | values |
+|---|---|---|---|---|---|---|
+| status | enum | yes | | | | draft, approved, in-progress, done |
+| approved-by | string | no | | | | |
+| approved-on | date | no | | | | |
+| prs | links | no | body | ^Description: (\[[^\]]*\]\([^)<>\s]+\)) | pr-description | |
+| eval | link | no | body | ^Eval: (\[[^\]]*\]\([^)<>\s]+\)) | eval-result | |
+| supersedes | link | no | | | plan | |
+| superseded-by | link | no | | | plan | |
 
 ## Sections
 

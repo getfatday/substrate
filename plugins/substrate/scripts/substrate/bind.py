@@ -23,6 +23,7 @@ from .model import (
     KIND,
     MANIFEST,
     SCHEMA_VERSION,
+    WORKFLOW_KINDS,
     CONDITION,
     EVENTS,
     Binding,
@@ -858,6 +859,8 @@ def unmatched(root: Path, manifest: Manifest, empty: list[Collection], instances
     for c in empty:
         if c.typed:  # its kind's files may sit anywhere their `type:` names it, as the plugin's did
             notes.append(Note(file, f"collection `{c.glob}` binds no file: no file under it names {c.kind}" + (f", though {c.kind} has files elsewhere, such as `{have[c.kind]}`" if c.kind in have else "")))
+        elif c.kind in have and _library_default(manifest, c):  # a playbook may write one wherever the host keeps them
+            notes.append(Note(file, f"collection `{c.glob}`, {c.kind}'s default folder, binds no file: {c.kind}'s files sit elsewhere, such as `{have[c.kind]}`. To keep the default out, move its glob from Collections to `ignore`, or upgrade adds it again"))
         elif c.kind in have or c.kind in had:
             where = f"has files elsewhere, such as `{have[c.kind]}`" if c.kind in have else f"had files at {base}, such as `{had[c.kind]}`"
             if c in unread:
@@ -868,9 +871,16 @@ def unmatched(root: Path, manifest: Manifest, empty: list[Collection], instances
         elif c in unread:
             path, kind = unread[c], kinds[c.kind]
             notes.append(Note(file, f"collection `{c.glob}` matches only files {c.kind} cannot read, such as `{path}`. {c.kind} reads {kind.format.value}, so the check passes with nothing checked; bind the files to a kind whose `format` is {Format.of(path).value}"))
-        else:
+        elif not _library_default(manifest, c):
             notes.append(Note(file, f"collection `{c.glob}` binds no file yet. {c.kind} has none now{since}, so it is new, and the check passes until its first file exists"))
     return violations, notes
+
+
+def _library_default(manifest: Manifest, c: Collection) -> bool:
+    """Whether `c` binds a workflow kind the host takes from the library, as each default folder
+    materialize writes does (D151). Its first file may be far off, so a folder with none yet is no
+    news, and its files may sit where the host keeps them, named by their `type:` line."""
+    return c.kind in WORKFLOW_KINDS and manifest.kinds.get(c.kind) == (manifest.path.parent / "kinds" / f"{c.kind}.md").resolve()
 
 
 def _unread(root: Path, manifest: Manifest, collections: list[Collection], kinds: Mapping[str, Kind]) -> dict[Collection, str]:

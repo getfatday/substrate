@@ -8,9 +8,9 @@ triggers: ["decision-log", "decisions.tsv"]
 
 # Decision log
 
-show-me-your-work keeps the log, and its helper `scripts/log.sh` appends each row, stamping `ts` and writing the header on first use. figure-it-out's phase list lives in one too (D88), and so does a statechart bug path replayed against the code (D86). The log is append-only by the skill's own rule, which no kind rule checks (D94), and a `start` row opens each run's stretch, which the skill's audit checks. A repeated header row is skipped (D93). It stays out of git by default, so no collection binds it (D89).
+show-me-your-work keeps the log, and its helper `scripts/log.sh` appends each row, stamping `ts` and writing the header on first use. figure-it-out's phase list lives in one too (D88), and so does a statechart bug path replayed against the code (D86). The log is append-only by the skill's own rule, which no kind rule checks (D94), and a `start` row opens each run's stretch, which the skill's audit checks. A repeated header row is skipped (D93). It stays out of git by default, and `check` reads the working tree, so a gitignored log is checked too.
 
-No collection binds a file of this kind, so `check` alone reads none: `python3 .substrate/substrate check --as decision-log <file>` checks one, wherever it is. To work on one, read the operation beside this file:
+A host binds `**/decisions.tsv` to it by default (D151), and `python3 .substrate/substrate check --as decision-log <file>` checks one wherever it is. To work on one, read the operation beside this file:
 
 - Create one: `decision-log/create.md`
 - Edit one: `decision-log/edit.md`

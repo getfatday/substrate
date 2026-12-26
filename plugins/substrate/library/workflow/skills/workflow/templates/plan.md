@@ -1,4 +1,5 @@
 ---
+type: plan
 status: draft
 ---
 
@@ -12,6 +13,8 @@ status: draft
 
 <The PR ids in landing order. Say which PRs are independent and branch from trunk, which wait for which, and the files each may touch.>
 
+Eval: <the link to the preregistration of the eval that gates a PR, which the Eval playbook writes. Drop this line when no eval gates one.>
+
 ## PR <id>: <subject>
 
 - [ ] Depends on: <the PR ids it waits for, or trunk>
@@ -21,6 +24,8 @@ status: draft
 - [ ] Unit: <the tests it adds and what each asserts>
 - [ ] Live: <the real surface it drives, a concrete scenario and the pass predicate>
 - [ ] Perf: <the metric, the probe, the trunk baseline measured first, and the number that fails>
+
+Description: <the link to the PR's description, which Opening a PR writes when the PR opens>
 
 <Write one such section per PR, in landing order. Say in its Change box when the PR changes an interaction and waits for the operator's review before merge.>
 

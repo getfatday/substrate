@@ -21,6 +21,10 @@ def key(ident: str) -> str:
 
 WIKILINK = re.compile(r"\[\[([^\]|#]*)(?:[#|][^\]]*)?\]\]")
 MARKDOWN_LINK = re.compile(r"\[[^\]]*\]\((?:<([^>]+)>|([^)#]+?))\s*(?:#[^)]*)?\)")
+# A file's address on GitHub, `https://github.com/<owner>/<repo>/blob/<ref>/<path>`, which a PR body
+# posted to the forge needs, since GitHub resolves no relative link there (D152). The path after the
+# ref is the path from the root. The ref is one segment, such as `main`.
+GITHUB_FILE = re.compile(r"https://github\.com/[^/]+/[^/]+/(?:blob|tree|raw)/[^/]+/(.+)")
 
 
 def wikilink(ident: str) -> str | None:
@@ -31,13 +35,15 @@ def wikilink(ident: str) -> str | None:
 
 def link_path(ident: str, source: str | None = None) -> str | None:
     """The path from the root that a link names: a wikilink's path, or a markdown link's, which is
-    relative to the file `source` that holds it, as the document plugin writes a `link` field. None
-    for an id, or for a markdown link that leaves the root."""
+    relative to the file `source` that holds it, as the document plugin writes a `link` field, or
+    the path in a GitHub file URL. None for an id, another URL, or a markdown link that leaves the root."""
     path = wikilink(ident)
     if path is not None:
         return path
     m = MARKDOWN_LINK.fullmatch(ident.strip())
     target = urllib.parse.unquote((m[1] or m[2]).strip()) if m else ""
+    if (url := GITHUB_FILE.fullmatch(target)) is not None:
+        return url[1].strip("/").removesuffix(".md")
     if not target or "://" in target:
         return None
     joined = os.path.normpath(os.path.join(os.path.dirname(source or ""), target))

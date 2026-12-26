@@ -1,9 +1,10 @@
 {
   "name": "decision-log",
   "description": "A run's decision trail, one row per decision: when, the phase, what was decided, why, the evidence and the result.",
-  "purpose": "show-me-your-work keeps the log, and its helper `scripts/log.sh` appends each row, stamping `ts` and writing the header on first use. figure-it-out's phase list lives in one too (D88), and so does a statechart bug path replayed against the code (D86). The log is append-only by the skill's own rule, which no kind rule checks (D94), and a `start` row opens each run's stretch, which the skill's audit checks. A repeated header row is skipped (D93). It stays out of git by default, so no collection binds it (D89).",
+  "purpose": "show-me-your-work keeps the log, and its helper `scripts/log.sh` appends each row, stamping `ts` and writing the header on first use. figure-it-out's phase list lives in one too (D88), and so does a statechart bug path replayed against the code (D86). The log is append-only by the skill's own rule, which no kind rule checks (D94), and a `start` row opens each run's stretch, which the skill's audit checks. A repeated header row is skipped (D93). It stays out of git by default, and `check` reads the working tree, so a gitignored log is checked too.",
   "format": "tsv",
   "writer": "skills/show-me-your-work/SKILL.md",
+  "files": ["**/decisions.tsv"],
   "naming": "`decisions.tsv` in the work folder, or `.audit/<task-slug>.tsv` when several efforts run at once, kept out of git",
   "triggers": ["decisions.tsv"],
   "fields": [

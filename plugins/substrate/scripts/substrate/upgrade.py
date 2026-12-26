@@ -449,6 +449,22 @@ def _moves(held: list[Held], planned: dict[str, Artifact]) -> dict[str, str]:
     return out
 
 
+def _replaced(host: Path, b: materialize.Build, held: list[Held], sources: Mapping[str, Source], now: str, overlay: Mapping[str, bytes], taking: set[str], keeping: set[str]) -> dict[str, bytes]:
+    """The kind files the host holds that this run writes again, by path: stale ones, and edited
+    ones the owner gives up with --overwrite. A kind's skill is rendered from these, so one run
+    brings both. A kind the run leaves alone is not here, and its skill comes from the host's file."""
+    kinds = {a.path: a for a in b.artifacts if a.home == materialize.KINDS_HOME}
+    out: dict[str, bytes] = {}
+    for h in held:
+        a = kinds.get(h.entry)
+        if a is None or h.entry in keeping:
+            continue
+        state, steps = judge(host, h, sources[h.stamp.factory], a, now, overlay=overlay)
+        if state is State.STALE or (state is State.HAND_EDITED and h.entry in taking):
+            out |= {s.path: s.data for s in steps if s.action is Action.WRITE}
+    return out
+
+
 def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), overwrite: tuple[str, ...] = (), detach: tuple[str, ...] = (), now: str | None = None, ci: bool = False, library: bool = False, names: tuple[str, ...] | None = None) -> Plan:
     """What a run would do to the host. Raises UpgradeError or MaterializeError when it cannot plan."""
     host = host.resolve()
@@ -495,7 +511,8 @@ def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), 
     if taking & keeping:
         raise UpgradeError(f"{sorted(taking & keeping)[0]}: named by both --overwrite and --detach")
 
-    kinds = materialize.kind_skills(host, substrate, materialize.arriving(host, b, now, overlay), names)
+    bringing = materialize.arriving(host, b, now, overlay) | _replaced(host, b, ours, sources, now, overlay, taking, keeping)
+    kinds = materialize.kind_skills(host, substrate, bringing, names)
     loaded = materialize.host_manifest(host, overlay)
     registered = set(loaded.kinds) if loaded is not None else None
     materialize.clash(b, kinds)

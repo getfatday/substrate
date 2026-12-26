@@ -4,11 +4,12 @@ Follow `.substrate/library/workflow.claude-code/skills/workflow/playbooks/multi-
 
 A multi-phase plan: what changes, its PRs in landing order with their boxes, and what stays unproven.
 
-1. Name the file: `docs/plans/<slug>.md` by default, or wherever the repository keeps its plans. No collection binds it, so it may sit anywhere, outside the repository too.
+1. Name the file: `docs/plans/<slug>.md` by default, or wherever the repository keeps its plans. A host binds `docs/plans/*.md` to it by default, so `check`, the guard and lint see it there; elsewhere the last step checks it by name.
 2. Write it from this template. Replace every `<...>` and keep the quotes around it. Add an optional field only when you have its value.
 
    ```markdown
    ---
+   type: plan
    status: draft
    ---
 
@@ -22,6 +23,8 @@ A multi-phase plan: what changes, its PRs in landing order with their boxes, and
 
    <The PR ids in landing order. Say which PRs are independent and branch from trunk, which wait for which, and the files each may touch.>
 
+   Eval: <the link to the preregistration of the eval that gates a PR, which the Eval playbook writes. Drop this line when no eval gates one.>
+
    ## PR <id>: <subject>
 
    - [ ] Depends on: <the PR ids it waits for, or trunk>
@@ -32,6 +35,8 @@ A multi-phase plan: what changes, its PRs in landing order with their boxes, and
    - [ ] Live: <the real surface it drives, a concrete scenario and the pass predicate>
    - [ ] Perf: <the metric, the probe, the trunk baseline measured first, and the number that fails>
 
+   Description: <the link to the PR's description, which Opening a PR writes when the PR opens>
+
    <Write one such section per PR, in landing order. Say in its Change box when the PR changes an interaction and waits for the operator's review before merge.>
 
    ## What stays unproven
@@ -39,7 +44,8 @@ A multi-phase plan: what changes, its PRs in landing order with their boxes, and
    <What no box above proves, and why.>
    ```
 
-3. Run `python3 .substrate/substrate check --as plan <file>` and fix each line it prints.
+3. If the file's folder holds an `index.md`, add `- [<title>](<file name>)` for it under `## Contents` in its folder's `index.md`.
+4. Run `python3 .substrate/substrate check --as plan <file>` and fix each line it prints.
 
 ## Fields
 
@@ -48,6 +54,10 @@ A multi-phase plan: what changes, its PRs in landing order with their boxes, and
 | status | yes | one of `draft`, `approved`, `in-progress`, `done` | Where the plan stands. Starts at `draft`. Change it only through `transition.md`. |
 | approved-by | no | text | Who gave the go to execute it. |
 | approved-on | no | a date, YYYY-MM-DD | The day of the go. |
+| prs | no | a list of pr-description records, matching `^Description: (\[[^\]]*\]\([^)<>\s]+\))` | Each PR's description: the link on the `Description:` line of its PR section, which Opening a PR writes. |
+| eval | no | a eval-result, matching `^Eval: (\[[^\]]*\]\([^)<>\s]+\))` | The preregistration of the eval that gates a PR: the link on the `Eval:` line. |
+| supersedes | no | a plan | The plan this one replaces, as a wikilink from the root. |
+| superseded-by | no | a plan | The plan that replaces this one, as a wikilink from the root. |
 
 ## Sections
 
