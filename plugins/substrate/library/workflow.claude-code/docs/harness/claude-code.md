@@ -19,14 +19,14 @@ The workflow library's skills use Cursor names. In Claude Code, read this file o
 | `subagent_type: generalPurpose` | `subagent_type: "general-purpose"` |
 | `workflow-agent`, `comment-sicko` | `substrate:workflow-agent`, `substrate:comment-sicko` |
 | The `model:` line in `workflow-agent`'s file | It holds a Cursor slug. Pass `model` and `effort` on every `Agent` call that spawns `substrate:workflow-agent`, mapped with the Models table, so that slug never reaches the API. |
-| `readonly: true` | `subagent_type: "Explore"`. It keeps `Bash`, so the brief also says "do not edit files", and you check `git status` afterward. |
+| `readonly: true` | `subagent_type: "Explore"`. It keeps `Bash`, so the kickoff also says "do not edit files", and you check `git status` afterward. |
 | `readonly: false` | `general-purpose`. It keeps the session's MCP servers. |
 | `environment: "cloud"` | `isolation: "worktree"`. Name the branch or commit the worker checks out. |
 | `environment: "local"` | Omit. |
 | `cloud_base_branch: <b>` | Tell the worker to check out `<b>` first. |
 | `run_in_background: true` | Omit. Subagents run in the background by default and notify you when they finish. |
-| `resume` | Spawn a new agent and paste the earlier result into its brief. |
-| `file_attachments` | List the paths in the brief. |
+| `resume` | Spawn a new agent and paste the earlier result into its kickoff. |
+| `file_attachments` | List the paths in the kickoff. |
 
 ## Models
 

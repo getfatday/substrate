@@ -24,7 +24,7 @@ Plan: [<the plan's title>](https://github.com/<owner>/<repo>/blob/<default branc
 
 ## Key files
 
-<Each file that matters and what it holds. When a show-me-your-work trail exists, point at it here instead of repeating it.>
+<Each file that matters and what it holds. When a show-me-your-work decision log exists, point at it here instead of repeating it.>
 
 ## Gotchas
 

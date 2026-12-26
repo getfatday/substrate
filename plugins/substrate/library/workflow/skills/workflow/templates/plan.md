@@ -22,7 +22,7 @@ Eval: <the link to the preregistration of the eval that gates a PR, which the Ev
 - [ ] Change: <the one change it builds>
 - [ ] Result: <what you see once it lands>
 - [ ] Unit: <the tests it adds and what each asserts>
-- [ ] Live: <the real surface it drives, a concrete scenario and the pass predicate>
+- [ ] Live: <the real surface it drives, a concrete scenario and the done predicate>
 - [ ] Perf: <the metric, the probe, the trunk baseline measured first, and the number that fails>
 
 Description: <the link to the PR's description, which Opening a PR writes when the PR opens>

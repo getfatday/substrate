@@ -1,6 +1,6 @@
 ---
 name: decision-log
-description: "A run's decision trail, one row per decision: when, the phase, what was decided, why, the evidence and the result."
+description: "A run's decisions, one row each: when, the phase, what was decided, why, the evidence and the result."
 format: tsv
 rules: [field-required, field-type, field-unknown]
 triggers: ["decision-log", "decisions.tsv"]

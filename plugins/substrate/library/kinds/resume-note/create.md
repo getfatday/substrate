@@ -34,7 +34,7 @@ The note a pause leaves for the next session: the goal, where the work stopped, 
 
    ## Key files
 
-   <Each file that matters and what it holds. When a show-me-your-work trail exists, point at it here instead of repeating it.>
+   <Each file that matters and what it holds. When a show-me-your-work decision log exists, point at it here instead of repeating it.>
 
    ## Gotchas
 

@@ -129,7 +129,7 @@ SHAPE = {
 
 INDEX_NOTE = "the folder's index, which create fills"
 # The rules a kind's answers choose, by name. Define adds every other rule from what the answers declare.
-CHOSEN = ("section-order", "sections-closed")
+CHOSEN = ("section-order", "sections-closed", "depends-on")
 
 
 class DefineError(Exception):
@@ -373,6 +373,7 @@ def parse_answers(data: object, manifest: Manifest, reserve: bool = True, hosted
         ("section-order", "section-order" in chosen),
         ("sections-closed", "sections-closed" in chosen),
         ("lines-max", lines_max is not None),
+        ("depends-on", "depends-on" in chosen),
         ("link-unresolved", any(f.target for f in fields)),
         ("status-transition", lifecycle is not None),
     ) if used]
@@ -597,6 +598,8 @@ def _limits(k: Kind) -> list[str]:
         out.append("Add no `##` heading the Sections table does not list.")
     if "section-order" in k.rules:
         out.append("Keep the sections in the order the table lists them.")
+    if "depends-on" in k.rules:
+        out.append("Give each `## PR <id>` section a `Depends on:` line, with `trunk` when it waits for none. Name only PRs that have a `## PR <id>` section, and let no PR wait for itself through others.")
     if k.lines_max is not None:
         out.append(f"Keep the body to {k.lines_max} lines; move a long part to a file it links to.")
     return out

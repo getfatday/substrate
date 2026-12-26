@@ -5,7 +5,7 @@ Follow `.substrate/library/workflow.claude-code/skills/workflow/playbooks/multi-
 A multi-phase plan: what changes, its PRs in landing order with their boxes, and what stays unproven.
 
 1. Name the file: `docs/plans/<slug>.md` by default, or wherever the repository keeps its plans. A host binds `docs/plans/*.md` to it by default, so `check`, the guard and lint see it there; elsewhere the last step checks it by name.
-2. Write it from this template. Replace every `<...>` and keep the quotes around it. Add an optional field only when you have its value.
+2. Write it from this template. Replace every `<...>` and keep the quotes around it. Add an optional field only when you have its value. Give each `## PR <id>` section a `Depends on:` line, with `trunk` when it waits for none. Name only PRs that have a `## PR <id>` section, and let no PR wait for itself through others.
 
    ```markdown
    ---
@@ -32,7 +32,7 @@ A multi-phase plan: what changes, its PRs in landing order with their boxes, and
    - [ ] Change: <the one change it builds>
    - [ ] Result: <what you see once it lands>
    - [ ] Unit: <the tests it adds and what each asserts>
-   - [ ] Live: <the real surface it drives, a concrete scenario and the pass predicate>
+   - [ ] Live: <the real surface it drives, a concrete scenario and the done predicate>
    - [ ] Perf: <the metric, the probe, the trunk baseline measured first, and the number that fails>
 
    Description: <the link to the PR's description, which Opening a PR writes when the PR opens>
