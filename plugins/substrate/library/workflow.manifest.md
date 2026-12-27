@@ -12,7 +12,7 @@ This manifest checks the working copy beside it, `workflow/`, against the librar
 python3 -m scripts.substrate.cli check --root library/workflow --manifest library/workflow.manifest.md
 ```
 
-Its collections and kinds match the snapshot's manifest, so the two copies are checked by the same rules. It adds the adapter kind, the three workflow kinds whose templates name them with a `type:` line, so each template is checked as a file of its kind (D151), and two targets in `adapters/`, the Claude Code adapter and the Cursor one, so the check also fails when a playbook step needs a capability that either harness lacks and gives no skip line for. `substrate render` writes a folder beside this file for each target. The plugin ships the Claude Code folder only, since `operate` reads it, and the Cursor folder is ignored by git: `docs/research/adapter.md` says why. It must report exactly the pairs in `tests/contract/expected/workflow-library-working-copy.tsv`. That file started as the snapshot's pairs, which stay pinned in `tests/contract/expected/workflow-library-0.15.51.tsv`, and a recorded change that fixes a pair drops its line. `evals/baseline/gate.py` runs this check with the identity check, and `docs/research/baseline.md` explains both.
+Its collections and kinds match the snapshot's manifest, so the two copies are checked by the same rules. It adds the adapter kind, the four workflow kinds whose templates name them with a `type:` line, so each template is checked as a file of its kind (D151), and two targets in `adapters/`, the Claude Code adapter and the Cursor one, so the check also fails when a playbook step needs a capability that either harness lacks and gives no skip line for. `substrate render` writes a folder beside this file for each target. The plugin ships the Claude Code folder only, since `operate` reads it, and the Cursor folder is ignored by git: `docs/research/adapter.md` says why. It must report exactly the pairs in `tests/contract/expected/workflow-library-working-copy.tsv`. That file started as the snapshot's pairs, which stay pinned in `tests/contract/expected/workflow-library-0.15.51.tsv`, and a recorded change that fixes a pair drops its line. `evals/baseline/gate.py` runs this check with the identity check, and `docs/research/baseline.md` explains both.
 
 ## Collections
 
@@ -37,6 +37,7 @@ Its collections and kinds match the snapshot's manifest, so the two copies are c
 | agent | kinds/agent.md |
 | command | kinds/command.md |
 | adapter | kinds/adapter.md |
+| goal | kinds/goal.md |
 | plan | kinds/plan.md |
 | eval-result | kinds/eval-result.md |
 | resume-note | kinds/resume-note.md |

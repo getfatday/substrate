@@ -1,7 +1,7 @@
 {
   "name": "plan",
   "description": "A multi-phase plan: what changes, its PRs in landing order with their boxes, and what stays unproven.",
-  "purpose": "A plan is the file multi-phase-plan step 3 writes from `skills/workflow/templates/plan.md` before any PR starts. Each PR is a `## PR <id>: <subject>` section of boxes: Depends on, Files, Change, Result, Unit, Live and Perf. Session pickup reads its `status` and its unchecked boxes as the work still pending. The template's `type: plan` line names the kind wherever the file sits, so `check`, the guard, lint and events see it outside the default folder too. figure-it-out's phase list is not a plan; it stays in its decision log (D88). The status only moves forward (D98): a plan that changes after its go is a new plan file. Each PR section names the PRs it waits for on a `Depends on:` line, and `check` reports one that is not in the plan and PRs that wait for each other. It names its description on a `Description:` line, and the eval that gates a PR is named on an `Eval:` line. A link names its file by its GitHub URL, which a PR body posted to the forge needs, or by its path, and `check` reports one whose file was moved, renamed or deleted (D152).",
+  "purpose": "A plan is the file multi-phase-plan step 3 writes from `skills/workflow/templates/plan.md` before any PR starts. Each PR is a `## PR <id>: <subject>` section of boxes: Depends on, Files, Change, Result, Unit, Live and Perf. Session pickup reads its `status` and its unchecked boxes as the work still pending. The template's `type: plan` line names the kind wherever the file sits, so `check`, the guard, lint and events see it outside the default folder too. figure-it-out's phase list is not a plan; it stays in its decision log (D88). The status only moves forward (D98): a plan that changes after its go is a new plan file. Each PR section names the PRs it waits for on a `Depends on:` line, and `check` reports one that is not in the plan and PRs that wait for each other. `check` also reports a plan that leaves `draft` with no `approved-by` or `approved-on`. It names its description on a `Description:` line, and the eval that gates a PR is named on an `Eval:` line. A link names its file by its GitHub URL, which a PR body posted to the forge needs, or by its path, and `check` reports one whose file was moved, renamed or deleted (D152).",
   "writer": "skills/workflow/playbooks/multi-phase-plan.md",
   "template": "skills/workflow/templates/plan.md",
   "files": ["docs/plans/*.md"],
@@ -10,6 +10,7 @@
     {"name": "status", "type": "enum", "required": true, "values": ["draft", "approved", "in-progress", "done"], "about": "Where the plan stands."},
     {"name": "approved-by", "type": "string", "about": "Who gave the go to execute it."},
     {"name": "approved-on", "type": "date", "about": "The day of the go."},
+    {"name": "goal", "type": "link", "target": "goal", "pattern": "^Goal: (\\[[^\\]]*\\]\\([^)<>\\s]+\\))", "about": "The goal this plan serves: the link on the `Goal:` line."},
     {"name": "prs", "type": "links", "target": "pr-description", "pattern": "^Description: (\\[[^\\]]*\\]\\([^)<>\\s]+\\))", "about": "Each PR's description: the link on the `Description:` line of its PR section, which Opening a PR writes."},
     {"name": "eval", "type": "link", "target": "eval-result", "pattern": "^Eval: (\\[[^\\]]*\\]\\([^)<>\\s]+\\))", "about": "The preregistration of the eval that gates a PR: the link on the `Eval:` line."},
     {"name": "supersedes", "type": "link", "target": "plan", "about": "The plan this one replaces, as a wikilink from the root."},
@@ -20,11 +21,11 @@
     {"heading": "Landing order and dependencies", "required": true, "about": "The PR ids in landing order, which branch from trunk, which wait for which."},
     {"heading": "What stays unproven", "required": true, "about": "What no box proves, and why."}
   ],
-  "rules": ["depends-on"],
+  "rules": ["depends-on", "goal-covered", "approval-signed"],
   "lifecycle": {
     "start": ["draft"],
     "moves": [
-      {"from": "draft", "to": "approved", "when": "The operator gave the go: set approved-by and approved-on."},
+      {"from": "draft", "to": "approved", "when": "Each PR does one thing, is useful by itself, and has one check that can pass or fail. Where one does not, split it, leave the status at draft, and ask for the go on the split plan. Else, on the operator's go, set approved-by to their name and approved-on to its date."},
       {"from": "approved", "to": "in-progress", "when": "The first PR started."},
       {"from": "in-progress", "to": "done", "when": "Every box of every PR is checked."}
     ]

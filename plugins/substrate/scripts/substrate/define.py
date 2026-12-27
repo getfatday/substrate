@@ -129,7 +129,7 @@ SHAPE = {
 
 INDEX_NOTE = "the folder's index, which create fills"
 # The rules a kind's answers choose, by name. Define adds every other rule from what the answers declare.
-CHOSEN = ("section-order", "sections-closed", "depends-on")
+CHOSEN = ("section-order", "sections-closed", "depends-on", "goal-delivered", "goal-covered", "approval-signed")
 
 
 class DefineError(Exception):
@@ -374,8 +374,11 @@ def parse_answers(data: object, manifest: Manifest, reserve: bool = True, hosted
         ("sections-closed", "sections-closed" in chosen),
         ("lines-max", lines_max is not None),
         ("depends-on", "depends-on" in chosen),
+        ("goal-delivered", "goal-delivered" in chosen),
+        ("goal-covered", "goal-covered" in chosen),
         ("link-unresolved", any(f.target for f in fields)),
         ("status-transition", lifecycle is not None),
+        ("approval-signed", "approval-signed" in chosen),
     ) if used]
     description = _line(top["description"], "description")
     triggers = _triggers(name, top.get("triggers", []))
@@ -692,7 +695,7 @@ def render_transition(a: Answers) -> str:
         f"1. Read the file's `{life.field}`.",
         f"2. Find the row from it to the {life.field} you want. If there is none, change nothing, and tell the user which moves the current {life.field} allows.",
         f"3. Change only the `{life.field}:` line, and what the row's `when` asks for.",
-        f"4. Run `{CHECK} <file>`. `status-transition` compares the file with the last commit, and refuses a {life.field} that no chain of rows reaches." if a.files and not a.by_name else f"4. Run `{_check(a)}`. It checks the file as it stands and has no history to compare, so make only a move a row above allows.",
+        f"4. Run `{_check(a)}`. `status-transition` compares the file with the last commit, and refuses a {life.field} that no chain of rows reaches.",
     ]
     return "\n".join(lines) + "\n"
 

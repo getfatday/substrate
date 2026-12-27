@@ -1,46 +1,21 @@
-"""`python3 .substrate/substrate lint`: the PostToolUse hook a host runs after Edit, Write and MultiEdit,
-and the host model the lint skill's scripts share (supersession.py, contradiction.py).
-
-The hook reads the tool call's JSON on stdin and, when the file it wrote is a markdown file of one
-of the host's kinds, warns about what the lint skill fixes:
-
-    a required section the file lacks, which `check` refuses too
-    a people field (PEOPLE) whose value is plain text, not a link to a person's file. A field the
-        kind declares as a link is skipped: its value is an id, which `check` resolves
-    a file its folder's index.md does not list, and a folder with no index.md, unless the
-        collection that binds the file spreads it over folders or puts it at the root, where
-        define writes no index (D50)
-
-It skips a file outside the project, a host with no manifest, a file no kind binds, a file `check`
-does not read, a tsv file, which holds no section, frontmatter or index entry, and the folders MACHINERY names. It is advisory: it always exits 0. Each warning is one
-line on stderr, and the same lines go to the model as the hook's `additionalContext`, since Claude
-Code shows a PostToolUse hook's stderr to the model only when it blocks.
-"""
+"""The host model the scanners share: supersession.py, contradiction.py and enrich.py."""
 from __future__ import annotations
 
-import json
 import re
-import traceback
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from typing import TextIO
 
-from . import bind, guard, index, parse, routes
-from .model import BUILTIN, MANIFEST, Binding, FieldType, Format, Instance, Kind, Manifest, folder_index
+from . import bind, index, routes
+from .model import BUILTIN, Instance, Kind, Manifest
 from .validate import key
 
-TAG = "[document-lint]"
-# The frontmatter fields that name people, by the names hosts use for them.
-PEOPLE = ("author", "lead", "owner", "assignee", "deciders", "engineering_leader")
 # The folders whose files are a host's machinery, its harness's and Substrate's own, not its
-# documents. Lint, supersession, contradiction and enrich read every file `check` binds outside
-# them (decision D24), so the four agree on what a host holds.
+# documents. Supersession, contradiction and enrich read every file `check` binds outside
+# them (decision D24), so the three agree on what a host holds.
 MACHINERY = frozenset({".claude", ".substrate"})
-INDEX = "index.md"
 WIKILINK = re.compile(r"\[\[([^\]|]+?)(?:\|[^\]]*)?\]\]")
 MDLINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
-LINKED = (FieldType.LINK, FieldType.LINKS)
 
 
 class NoHost(Exception):
@@ -124,83 +99,6 @@ def load(root: Path) -> Host:
     return Host(root, manifest, kinds, tuple(i for i in instances if i.kind not in BUILTIN and i.kind in kinds and in_scope(i.path)))
 
 
-# ---------------------------------------------------------------- the PostToolUse hook
-
-
 def in_scope(rel: str) -> bool:
     """Whether the scanners read a file `check` binds, at its host path: it is outside MACHINERY."""
     return not any(f in MACHINERY for f in rel.split("/")[:-1])
-
-
-def _linked(value: str) -> bool:
-    return bool(WIKILINK.search(value) or MDLINK.search(value))
-
-
-def _bound(root: Path, file: Path) -> tuple[Instance, Kind, Binding] | None:
-    """The instance the file is, its kind and what bound it, or None when no kind of the host's governs it."""
-    try:
-        rel = file.resolve().relative_to(root).as_posix()
-    except ValueError:
-        return None
-    path = root / ".substrate" / "manifest.md"
-    manifest = bind.load_manifest(path, root)[0] if path.is_file() else None
-    if manifest is None or not in_scope(rel) or not file.is_file() or not guard._checked(rel, root, manifest):
-        return None
-    try:
-        document = parse.read_document(file)
-    except parse.ParseError:
-        return None
-    binding = bind.bind(rel, document.frontmatter, manifest.discriminator, [(bind.glob_regex(c.glob), c) for c in manifest.collections])
-    kinds = bind.load_kinds(manifest, root)[0] if binding else {}
-    kind = kinds.get(binding.kind) if binding else None
-    if kind is None or kind is MANIFEST or kind.format is not Format.MARKDOWN:
-        return None
-    try:
-        return bind.instance(file, root, kind, document), kind, binding
-    except parse.ParseError:
-        return None
-
-
-def warnings(root: Path, file: Path) -> list[str]:
-    """What the hook warns about the file, one line each. Empty when it says nothing."""
-    root = root.resolve()
-    found = _bound(root, file)
-    if found is None:
-        return []
-    inst, kind, binding = found
-    out = [
-        f"{TAG} Missing required section '## {s.heading}' for type '{kind.name}'."
-        for s in kind.sections
-        if s.required and s.heading not in inst.sections and not (s.file and (inst.file.parent / s.file).is_file())
-    ]
-    for name in PEOPLE:
-        declared = kind.field(name)
-        if declared is not None and declared.type in LINKED:
-            continue
-        out += [f"{TAG} Field '{name}' has unlinked plain-text value '{v}'. Use markdown link syntax to link to a People file." for v in values(inst.frontmatter.get(name)) if not _linked(v)]
-    folder = inst.file.parent
-    where = bind.display(folder, root)
-    listing = folder / INDEX
-    shown = INDEX if where == "." else f"{where}/{INDEX}"
-    if inst.file.name != INDEX:
-        if not listing.is_file() and (binding.collection is None or folder_index(binding.collection.glob)):
-            out.append(f"{TAG} No {INDEX} exists in {'the root' if where == '.' else where}, so documents here may be undiscoverable.")
-        elif inst.file.name not in listing.read_text(encoding="utf-8", errors="replace"):
-            out.append(f"{TAG} {shown} does not list this file, so it may be orphaned. Add it to the index.")
-    return out
-
-
-def main(root: Path, stdin: TextIO, stdout: TextIO, stderr: TextIO) -> int:
-    """Read a hook payload and warn about the file it wrote. Always exits 0: the hook only advises."""
-    try:
-        payload = json.load(stdin)
-        args = payload.get("tool_input") if isinstance(payload, dict) else None
-        path = args.get("file_path") if isinstance(args, dict) else None
-        found = warnings(root, Path(path)) if isinstance(path, str) and path.endswith(".md") else []
-    except Exception:
-        stderr.write("substrate lint: the lint hook failed, so it said nothing about this write.\n" + traceback.format_exc())
-        return 0
-    if found:
-        stderr.write("\n".join(found) + "\n")
-        stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "\n".join(found)}}) + "\n")
-    return 0

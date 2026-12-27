@@ -6,10 +6,10 @@ index's files into a temporary folder, and points git at the host's repository w
 index, so the status rule compares the index with HEAD and git writes nothing in the host.
 
 The pre-commit hook (`.substrate/hooks/pre-commit`) runs only once `core.hooksPath` names its
-folder, and git does not carry that setting in a clone. The host's `SessionStart` hook runs
-activate() in every session. It never changes the user's git config: a SessionStart hook cannot
-ask, so when setting the path would turn the check on it returns a line for the session that
-tells the agent to ask the user first, and gives the command to run on a yes:
+folder, and git does not carry that setting in a clone. inactive() says so in one line, which
+materialize prints when it ends, and the upgrade skill asks about it. Neither changes the user's
+git config: when setting the path would turn the check on, the line tells the agent to ask the user
+first, and gives the command to run on a yes:
 
     already ours          nothing to say
     another path set      the host's own hooks folder, such as husky's, at any config level: kept
@@ -18,15 +18,15 @@ tells the agent to ask the user first, and gives the command to run on a yes:
     otherwise             ask, then `git config core.hooksPath .substrate/hooks`, relative, so it
                           holds in every worktree of the clone
 
-When the check stays off for a hooks folder the host chose, activate() says so in one line, since
-CI then is the only commit check. It stays quiet when the host's own pre-commit already runs
+When the check stays off for a hooks folder the host chose, inactive() says so too, since CI then is
+the only commit check. It stays quiet when the host's own pre-commit already runs
 Substrate's.
 
 materialize makes it so for a host whose core.hooksPath names a folder of its own inside the host
 (merged()): it puts one line that runs Substrate's pre-commit right after that hook's shebang, and
 keeps every line the host wrote. A hook that already runs Substrate's is left alone, so a re-run
 changes nothing. A folder outside the host, such as `~/.githooks`, and `.git/hooks`, which git does
-not version, are not the host's to change, so activate() still names them.
+not version, are not the host's to change, so inactive() still names them.
 """
 from __future__ import annotations
 
@@ -91,11 +91,8 @@ def staged(root: Path) -> Iterator[Path]:
                     os.environ[key] = value
 
 
-def activate(root: Path) -> str | None:
-    """What the session needs to hear to turn the pre-commit check on for this clone, if anything.
-
-    Returns a line for the session when the check is off, else None. It changes nothing.
-    """
+def inactive(root: Path) -> str | None:
+    """The line that says the pre-commit check is off in this clone and how to turn it on, or None when it is on. It changes nothing."""
     root = root.resolve()
     try:
         top = Path(_git(root, "rev-parse", "--show-toplevel")).resolve()

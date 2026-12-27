@@ -352,6 +352,53 @@ def depends_on(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
                 stack += [(at, True), *((i, False) for i in waits[at] if i in waits)]
 
 
+PROVEN = re.compile(r"\]\([^)\s]+\)")
+DROPPED = re.compile(r"dropped: \".*\w.*\"")
+
+
+def _parts(prose: str) -> dict[str, dict[str, str]]:
+    return {r["#"]: r for r in parse.Document(None, prose, (), 1).table("Parts") or [] if r.get("#")}
+
+
+def goal_delivered(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
+    """No part goes missing, each needs only what can be there, and none needs itself. A goal marked
+    delivered links the proof of every part its owner did not drop."""
+    def bad(message: str, hint: str) -> Violation:
+        return Violation(inst.path, "goal-delivered", message, hint)
+
+    parts, was = _parts(inst.prose), ctx.base.texts.get(inst.path) if ctx.base else None
+    for n, r in (_parts(was) if was else {}).items():
+        if n not in parts:
+            yield bad(f"part {n}, \"{r.get('part')}\", is gone since {ctx.base.rev}", "put its row back. When the owner dropped it, write `dropped: \"<their words>\"` in its `Proof`")
+    needs = {n: re.findall(r"(?:^|,)\s*#?(\d+)(?=\s*(?:,|$))", re.sub(r"answer:.*", "", r.get("needs", ""))) for n, r in parts.items()}
+    for n, first in needs.items():
+        for m in first:
+            if m not in parts:
+                yield bad(f"part {n} needs {m}, and no part has that number", "name a part of the table")
+    left = dict(needs)
+    while free := [n for n, first in left.items() if not any(m in left for m in first)]:
+        for n in free:
+            del left[n]
+    if left:
+        yield bad(f"parts need each other: {', '.join(left)}", "drop one of these needs, since none of them can start")
+    if inst.fields.get("status") == "delivered":
+        for n, r in parts.items():
+            if not PROVEN.search(r.get("proof", "")) and not DROPPED.search(r.get("proof", "")):
+                yield bad(f"part {n}, \"{r.get('part')}\", has no proof that it reached {r.get('lands at') or 'anywhere'}", "link it where it landed in `Proof`, or set the goal back to `open`")
+
+
+def goal_covered(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
+    """A draft plan names each part of its goal that is still open, so that none is left out unsaid."""
+    link, life = inst.fields.get("goal"), kind.lifecycle
+    served = ctx.resolve("goal", link, inst.path) if isinstance(link, str) else None
+    if served is None or life is None or inst.fields.get(life.field) not in life.starts:
+        return
+    said = set(re.findall(r"#(\d+)\b", inst.prose))
+    silent = [n for n, r in _parts(served.prose).items() if n not in said and not PROVEN.search(r.get("proof", "")) and not DROPPED.search(r.get("proof", ""))]
+    if silent:
+        yield Violation(inst.path, "goal-covered", f"the plan says nothing of {', '.join('#' + n for n in silent)} of {served.path}", "name each by its number: the PR that moves it, or what must be known before a PR can")
+
+
 def _link_values(inst: Instance, kind: Kind) -> Iterator[tuple[Field, str]]:
     for f in kind.links:
         value = inst.fields.get(f.name)
@@ -424,6 +471,24 @@ def status_transition(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Viol
     onward = life.next(before)
     hint = f"set `{life.field}` back to `{before}`" + (f", or move it to {' or '.join(f'`{s}`' for s in onward)}" if onward else f"; `{before}` is final")
     yield Violation(inst.path, "status-transition", f"`{life.field}` changed from `{before}` to `{now}` since {base.rev}, and no move in the {kind.name} lifecycle leads there", hint)
+
+
+APPROVAL = ("approved-by", "approved-on")
+
+
+def approval_signed(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
+    """A file that leaves its lifecycle's start names who approved it, and when. One that had left the
+    start before the change keeps passing, and without a version before there is nothing to compare."""
+    life, base = kind.lifecycle, ctx.base
+    if life is None or base is None or inst.path not in base.texts:
+        return
+    now, text = inst.fields.get(life.field), base.texts[inst.path]
+    before = _state_before(text, kind) if text is not None else None
+    if now not in kind.field(life.field).values or now in life.starts or before is not None and before not in life.starts:
+        return
+    unset = [f"`{name}`" for name in APPROVAL if kind.field(name) and _empty(inst.fields.get(name))]
+    if unset:
+        yield Violation(inst.path, "approval-signed", f"`{life.field}` is `{now}`, and {' and '.join(unset)} {'is' if len(unset) == 1 else 'are'} not set", f"set {' and '.join(unset)} from the owner's go, or set `{life.field}` back to {' or '.join(f'`{s}`' for s in life.starts)}")
 
 
 def capability_unhandled(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
@@ -499,9 +564,12 @@ RULES: dict[str, Check] = {
     "sections-closed": sections_closed,
     "lines-max": lines_max,
     "depends-on": depends_on,
+    "goal-delivered": goal_delivered,
+    "goal-covered": goal_covered,
     "link-unresolved": link_unresolved,
     "bundle-path-unresolved": bundle_path_unresolved,
     "status-transition": status_transition,
+    "approval-signed": approval_signed,
     "capability-unhandled": capability_unhandled,
     "name-unmatched": name_unmatched,
     "frontmatter-yaml": frontmatter_yaml,

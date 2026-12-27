@@ -4,8 +4,6 @@
 `python3 -m scripts.substrate.cli routes [--root DIR] [--manifest FILE]`
 `python3 -m scripts.substrate.cli render [--root DIR] [--manifest FILE]`
 `python3 -m scripts.substrate.cli guard`      (a Claude Code PreToolUse hook: guard.py)
-`python3 -m scripts.substrate.cli activate`   (a Claude Code SessionStart hook: githooks.py)
-`python3 -m scripts.substrate.cli lint`       (a Claude Code PostToolUse hook: lint.py)
 `python3 -m scripts.substrate.cli supersession scan|fix --portfolio ROOT [--type KIND]`   (supersession.py)
 `python3 -m scripts.substrate.cli contradiction --portfolio ROOT [...]`                   (contradiction.py)
 `python3 -m scripts.substrate.cli inherit --marker FILE --portfolio ROOT [...]`           (inherit.py)
@@ -26,8 +24,8 @@ routing table beside the manifest the same way. `render` writes the library as e
 manifest's target adapters reads it, a folder per target beside the manifest (rendered.py).
 `supersession` and `contradiction` are the lint skill's scanners, which its bundle's scripts run.
 `inherit` prints the fields a new file takes from its parent, for a kind's `After: create` hook.
-`guard`, `lint` and `activate` read their folder from CLAUDE_PROJECT_DIR, as Claude Code sets it for a
-hook, else the current folder.
+`guard` reads its folder from CLAUDE_PROJECT_DIR, as Claude Code sets it for a hook, else the current
+folder.
 """
 from __future__ import annotations
 
@@ -39,7 +37,7 @@ import traceback
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import adapt, bind, children, contradiction, enrich, githooks, guard, history, index, inherit, kindskill, lint, provenance, rendered, routes, supersession, validate
+from . import adapt, bind, children, contradiction, enrich, githooks, guard, history, index, inherit, kindskill, provenance, rendered, routes, supersession, validate
 from .model import ANY_KIND, BUILTIN, LIBRARY_KINDS, WORKFLOW_KINDS, Instance, Kind, Link, Manifest, Note, Violation
 
 
@@ -112,8 +110,8 @@ class NotChecked(Exception):
 def check_as(root: Path, manifest_path: Path, name: str, paths: tuple[Path, ...]) -> Report:
     """Check each file in `paths` against kind `name`, wherever it sits and whatever binds it.
 
-    Its links resolve against the host's instances, as `check` resolves them. A status is checked
-    as a new file's, since a file outside the root has no history. Where the host registers its
+    Its links resolve against the host's instances, as `check` resolves them. A status is compared
+    with the file at HEAD, and one outside the root, or with no git, has nothing to compare. Where the host registers its
     own kind under a name the library ships, the report holds only a clash note per file (D91).
     Raises NotChecked when the host registers no kind `name`, or registers one that does not load.
     """
@@ -138,7 +136,11 @@ def check_as(root: Path, manifest_path: Path, name: str, paths: tuple[Path, ...]
         violations += read
         checked += [inst] if inst else []
     others = [i for i in instances if i.file.resolve() not in files]
-    ctx = validate.Context.of({**BUILTIN, **kinds}, definitions + others + targets + checked, manifest.discriminator, None, [t.path for t in targets])
+    try:
+        before = history.at(root, "HEAD", [i.path for i in checked if i.file.resolve().is_relative_to(root)]) if kind.lifecycle else None
+    except history.NoBase:
+        before = None
+    ctx = validate.Context.of({**BUILTIN, **kinds}, definitions + others + targets + checked, manifest.discriminator, before, [t.path for t in targets])
     return Report(tuple(sorted(violations + validate.validate(checked, ctx))), tuple(checked), (), manifest, kinds)
 
 
@@ -199,8 +201,6 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["guard"]:  # before argparse: its exit 2 on a stray argument would read as a refusal
         return guard.main(project(), sys.stdin, sys.stdout, sys.stderr)
-    if argv[:1] == ["lint"]:  # advisory: it always exits 0
-        return lint.main(project(), sys.stdin, sys.stdout, sys.stderr)
     if argv[:1] == ["supersession"]:
         return supersession.main(argv[1:])
     if argv[:1] == ["contradiction"]:
@@ -209,11 +209,6 @@ def main(argv: list[str] | None = None) -> int:
         return inherit.main(argv[1:])
     if argv[:1] == ["enrich"]:  # its own flags, as the enrich skill runs it
         return enrich.main(argv[1:])
-    if argv[:1] == ["activate"]:
-        line = githooks.activate(project())
-        if line:
-            print(line)
-        return 0
     parser = argparse.ArgumentParser(prog="substrate", description="Check a repository's files against their kinds.")
     sub = parser.add_subparsers(dest="command", required=True)
     host = argparse.ArgumentParser(add_help=False)
@@ -229,12 +224,10 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("routes", parents=[host], help="write the routing table beside the manifest")
     sub.add_parser("render", parents=[host], help="write the library as each target adapter reads it, a folder per target beside the manifest")
     sub.add_parser("guard", help="the PreToolUse hook: refuse an edit that breaks its file's kind (reads the hook's JSON on stdin)")
-    sub.add_parser("lint", help="the PostToolUse hook: warn about a written file the lint skill would fix (reads the hook's JSON on stdin)")
     sub.add_parser("supersession", help="scan or fix the supersedes and superseded-by links (supersession --help)")
     sub.add_parser("contradiction", help="group the files that may contradict each other, as JSON (contradiction --help)")
     sub.add_parser("inherit", help="print the fields a new file takes from the parent a spawn marker names (inherit --help)")
     sub.add_parser("enrich", help="propose values for a kind's link fields, and apply the confirmed ones (enrich --help)")
-    sub.add_parser("activate", help="the SessionStart hook: say whether to ask the user to turn the pre-commit check on for this clone")
     args = parser.parse_args(argv)
 
     manifest = args.manifest or args.root / ".substrate" / "manifest.md"

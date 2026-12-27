@@ -15,13 +15,15 @@ A multi-phase plan: what changes, its PRs in landing order with their boxes, and
 
    # <The change, in a few words>
 
+   Goal: <the link to the goal this plan serves. Drop this line when it serves none.>
+
    ## What changes
 
    <What the plan changes and why, in a few sentences. Name what stays as it is.>
 
    ## Landing order and dependencies
 
-   <The PR ids in landing order. Say which PRs are independent and branch from trunk, which wait for which, and the files each may touch.>
+   <The PR ids in landing order. Say which PRs are independent and branch from trunk, which wait for which, and the files each may touch. Name every part of the goal by its number, as `#1`: the PR that moves it, or what must be known before a PR can.>
 
    Eval: <the link to the preregistration of the eval that gates a PR, which the Eval playbook writes. Drop this line when no eval gates one.>
 
@@ -54,6 +56,7 @@ A multi-phase plan: what changes, its PRs in landing order with their boxes, and
 | status | yes | one of `draft`, `approved`, `in-progress`, `done` | Where the plan stands. Starts at `draft`. Change it only through `transition.md`. |
 | approved-by | no | text | Who gave the go to execute it. |
 | approved-on | no | a date, YYYY-MM-DD | The day of the go. |
+| goal | no | a goal, matching `^Goal: (\[[^\]]*\]\([^)<>\s]+\))` | The goal this plan serves: the link on the `Goal:` line. |
 | prs | no | a list of pr-description records, matching `^Description: (\[[^\]]*\]\([^)<>\s]+\))` | Each PR's description: the link on the `Description:` line of its PR section, which Opening a PR writes. |
 | eval | no | a eval-result, matching `^Eval: (\[[^\]]*\]\([^)<>\s]+\))` | The preregistration of the eval that gates a PR: the link on the `Eval:` line. |
 | supersedes | no | a plan | The plan this one replaces, as a wikilink from the root. |
