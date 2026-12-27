@@ -49,5 +49,7 @@ Swap in the real paths, skills, and done checks. Informal wording works.
 - `/ketchup` catches you up on this chat since your last message and lists every call that waits on you.
 - `/workflow full autopilot on this queue. each item is independent.`
 - `/workflow autopilot these changes, but don't merge. i'll land them.`
+- An approved plan: `/workflow run <plan file> with full autopilot.` The steps that can go side by side do, and the rest wait their turn.
+- A plan another session started: `/workflow go on with <plan file>. another session started it. don't redo finished steps.`
 - `/reflect capture what we learned so the next run doesn't repeat it.` Approve only edits that change a future decision.
 - `/bro` restates the last reply in plain words.

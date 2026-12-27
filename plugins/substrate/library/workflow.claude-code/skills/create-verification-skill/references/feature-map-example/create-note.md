@@ -15,7 +15,9 @@ Create note lets a user save a titled note from the browser or CLI, cancel an un
 - Press `n` in the browser while focus is outside an editable field.
 - Run `notes create --title <title> --body <body>` in a terminal.
 
-## Driving it with control-notes
+## Driving it
+
+Harness: `control-notes`.
 
 Preconditions:
 

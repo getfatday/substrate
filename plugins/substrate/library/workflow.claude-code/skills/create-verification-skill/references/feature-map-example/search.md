@@ -17,7 +17,9 @@ Search lets a user find notes by title or body text, inspect a matching note, an
 - Press `/` in the browser while focus is outside an editable field.
 - Run `notes search <query>` in a terminal.
 
-## Driving it with control-notes
+## Driving it
+
+Harness: `control-notes`.
 
 Preconditions:
 

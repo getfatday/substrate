@@ -4,13 +4,16 @@
 `python3 -m scripts.substrate.cli routes [--root DIR] [--manifest FILE]`
 `python3 -m scripts.substrate.cli render [--root DIR] [--manifest FILE]`
 `python3 -m scripts.substrate.cli guard`      (a Claude Code PreToolUse hook: guard.py)
+`python3 -m scripts.substrate.cli bring-in --kind KIND [PATH...] | bring-in --apply DRAFT` (bring_in.py)
 `python3 -m scripts.substrate.cli supersession scan|fix --portfolio ROOT [--type KIND]`   (supersession.py)
 `python3 -m scripts.substrate.cli contradiction --portfolio ROOT [...]`                   (contradiction.py)
+`python3 -m scripts.substrate.cli plan next|claim|land|release FILE [...]`                (steps.py)
 `python3 -m scripts.substrate.cli inherit --marker FILE --portfolio ROOT [...]`           (inherit.py)
 
 `check` prints one line per violation (file, rule id, message, fix hint), then one per note, a
 correct state worth saying such as a new kind with no file yet. It exits 1 when there is any
-violation, 0 when there is none, and 2 when it cannot run. A status change is measured
+violation, 0 when there is none, and 2 when it cannot run. A file that fell behind one it
+`depends-on` gets a note (behind.py). A status change is measured
 from the files at REV (default HEAD, skipped when the root has no git history). `--staged` checks
 the files as the index holds them, which is what the pre-commit hook runs, and ends a failing run
 with a line on stderr that counts the failing files the commit changes and those it does not.
@@ -24,6 +27,7 @@ routing table beside the manifest the same way. `render` writes the library as e
 manifest's target adapters reads it, a folder per target beside the manifest (rendered.py).
 `supersession` and `contradiction` are the lint skill's scanners, which its bundle's scripts run.
 `inherit` prints the fields a new file takes from its parent, for a kind's `After: create` hook.
+`plan` says which steps of a plan can start now, and records who holds each and where it landed.
 `guard` reads its folder from CLAUDE_PROJECT_DIR, as Claude Code sets it for a hook, else the current
 folder.
 """
@@ -37,7 +41,7 @@ import traceback
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import adapt, bind, children, contradiction, enrich, githooks, guard, history, index, inherit, kindskill, provenance, rendered, routes, supersession, validate
+from . import adapt, behind, bind, bring_in, children, contradiction, enrich, githooks, guard, history, index, inherit, kindskill, provenance, rendered, routes, steps, supersession, validate
 from .model import ANY_KIND, BUILTIN, LIBRARY_KINDS, WORKFLOW_KINDS, Instance, Kind, Link, Manifest, Note, Violation
 
 
@@ -97,6 +101,8 @@ def check(root: Path, manifest_path: Path, paths: tuple[Path, ...] = (), base: s
     def under(file: str) -> bool:
         return any((root / file).is_relative_to(p) for p in wanted)
 
+    late = behind.notes(root, bind.display(manifest.path, root), instances, ctx)
+    notes += [n for n in late if under(n.file) or n.file == bind.display(manifest.path, root)]
     picked = [i for i in instances if under(i.path)]
     reported = [v for v in scanned if v.rule_id == "collection-unmatched" or under(v.file)]
     violations = found + unread + reported + unmatched + named + validate.validate(picked + targets, ctx) + index.violations(root, manifest, kinds, instances) + kindskill.violations(root, manifest, kinds) + routes.violations(root, manifest, kinds, instances) + rendered.violations(root, manifest, kinds, instances)
@@ -207,8 +213,12 @@ def main(argv: list[str] | None = None) -> int:
         return contradiction.main(argv[1:])
     if argv[:1] == ["inherit"]:  # its own flags and exit codes, as a kind's hook runs it
         return inherit.main(argv[1:])
+    if argv[:1] == ["plan"]:  # its own flags and exit codes, as the playbooks that run a plan use it
+        return steps.main(argv[1:])
     if argv[:1] == ["enrich"]:  # its own flags, as the enrich skill runs it
         return enrich.main(argv[1:])
+    if argv[:1] == ["bring-in"]:  # its own flags, as the bring-in skill runs it
+        return bring_in.main(argv[1:])
     parser = argparse.ArgumentParser(prog="substrate", description="Check a repository's files against their kinds.")
     sub = parser.add_subparsers(dest="command", required=True)
     host = argparse.ArgumentParser(add_help=False)
@@ -228,6 +238,8 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("contradiction", help="group the files that may contradict each other, as JSON (contradiction --help)")
     sub.add_parser("inherit", help="print the fields a new file takes from the parent a spawn marker names (inherit --help)")
     sub.add_parser("enrich", help="propose values for a kind's link fields, and apply the confirmed ones (enrich --help)")
+    sub.add_parser("bring-in", help="make files written without Substrate files of a kind, with their content kept (bring-in --help)")
+    sub.add_parser("plan", help="say which steps of a plan can start, and record who holds each and where it landed (plan --help)")
     args = parser.parse_args(argv)
 
     manifest = args.manifest or args.root / ".substrate" / "manifest.md"

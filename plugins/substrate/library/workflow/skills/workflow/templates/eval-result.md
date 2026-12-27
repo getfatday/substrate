@@ -4,7 +4,7 @@ type: eval-result
 
 # Preregistration: <the variant under test>
 
-<Frozen before the first run. Log a later deviation as a new dated section at the end, and never edit the sections below.>
+<Frozen before the first run. After it, add only `## Result` and a dated section at the end for each deviation, and never edit the other sections.>
 
 Plan: [<the plan's title>](https://github.com/<owner>/<repo>/blob/<default branch>/<the plan's path>) <Drop this line when no plan holds the eval.>
 
@@ -35,3 +35,7 @@ Plan: [<the plan's title>](https://github.com/<owner>/<repo>/blob/<default branc
 ## Promote threshold
 
 <The result that promotes, trims or rejects the variant, and the gap inside noise that reads as inconclusive.>
+
+## Result
+
+<Leave this section out until the runs are graded. Then give the date, each arm's totals over all assigned runs, what the checks and the judge said, and the recommendation: promote, trim, reject or inconclusive.>

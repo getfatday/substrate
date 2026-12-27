@@ -24,6 +24,7 @@ carries one, so a kind never names a schema its host has left. A stamped file th
 its stamp gets the hash taken again over its new bytes, so it stays pristine: upgrade then takes
 the source's version over it, as it would have. A file the owner edited keeps its stamp and stays
 edited. The run plans every file before it writes one, and a failure writes nothing.
+A file with Windows line endings migrates as any other, and gets plain line breaks if the run changes it.
 
     python3 -m scripts.substrate.migrations [--root R] [--manifest M] [--dry-run]
 
@@ -99,7 +100,7 @@ def version(text: str, path: str) -> int:
 
 
 def at_version(text: str, number: int) -> str:
-    """The manifest with `schema-version` set to `number`, every other byte as it was. A manifest
+    """The manifest with `schema-version` set to `number`, every other character as it was. A manifest
     without the line gets it first in its frontmatter, and one without frontmatter gets a block."""
     line = f"schema-version: {number}"
     raw, _, _ = parse.split_frontmatter(text)
@@ -161,7 +162,9 @@ class Host:
             file = self.root / path
             try:
                 data = file.read_bytes()
-                text, stamp = provenance.split(data.decode("utf-8"), path)
+                # Line endings read as `\n`, as read_text gives them, so a CRLF file's frontmatter is found.
+                lines = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+                text, stamp = provenance.split(lines, path)
             except (OSError, UnicodeDecodeError, StampError) as e:
                 raise MigrationError(f"{path}: cannot read it: {e}") from None
             self.disk[path], self.text[path], self.stamps[path] = data, text, stamp
@@ -244,8 +247,11 @@ class Host:
                 rel = self.rel(p)
                 return self.text[rel].encode() if rel in changed else p.read_bytes()
 
-            if provenance.digest(provenance.covered(file)) == stamp.source_hash:
-                stamp = replace(stamp, source_hash=provenance.digest(provenance.covered(file, now)))
+            if provenance.pristine(held := provenance.covered(file), stamp.source_hash):
+                after = provenance.covered(file, now)
+                # A hash that held only for plain line endings is taken over plain ones again.
+                after = after if provenance.digest(held) == stamp.source_hash else provenance.plain(after)
+                stamp = replace(stamp, source_hash=provenance.digest(after))
             out[entry] = provenance.stamp(self.text[entry], stamp, entry).encode()
         for path in changed - set(out):
             out[path] = provenance.stamp(self.text[path], self.stamps[path], path).encode() if self.stamps[path] else self.text[path].encode()

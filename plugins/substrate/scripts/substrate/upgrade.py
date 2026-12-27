@@ -32,6 +32,8 @@ Each artifact gets the first state that holds, against what this run's sources w
     stale        otherwise, when the host's files still hash to their stamp, or already are the
                  source's: the source would write something else, if only a newer version in the
                  stamp. Upgrade writes it, and removes each bundle file the source no longer has.
+                 Files that only took Windows line endings, as git can give them, still hash to
+                 their stamp, and upgrade writes them with the source's.
     hand-edited  otherwise. Upgrade keeps it, and says how to take the source's version
                  (--overwrite) or keep the host's for good (--detach).
 
@@ -61,10 +63,12 @@ The bundles are those the host holds from the plugin, plus each BUNDLE. The CI j
 the host holds Substrate's, or with --ci, and so does the rendered workflow library, or with
 --library. A render is a materialized artifact like any other: when the library or an adapter
 changes, the source writes other bytes, so a pristine copy is stale and an edited one is kept.
-The library's agents in .claude/agents/ and its router in .claude/skills/operate/ come and go
+The library's agents in .claude/agents/ and its router in .claude/skills/workflow/ come and go
 with it, each judged as its own artifact. The router takes the manifest's `name` when it has one,
 as materialize writes it, so a host that gains or changes its name gets the router at the new
-place and loses its pristine copy at the old one.
+place and loses its pristine copy at the old one. A host whose manifest targets Codex holds the
+library and a router for it too (materialize.LIBRARY_TARGETS), and loses both once it no longer does. A manifest that does not load drops no target, and
+one that lost its frontmatter stops the run (_refuse_lost_frontmatter). A host that holds the older `/operate` moves the same way.
 The manifest is the host's, so it gets no state: upgrade only appends the collections its artifacts need (materialize.manifest).
 So is .substrate/.gitignore: upgrade only appends the line that ignores the checker's bytecode,
 when it is missing (materialize.gitignore). So are the project settings: upgrade makes Substrate's
@@ -79,7 +83,7 @@ node_modules/, .cursor/, .cursor-plugin/, .github/ or plugins/ is another tool's
 package's, so the run never reads it, but for Substrate's CI job. A host file in the way of a new
 artifact is a conflict: the run writes nothing and exits 1. It exits 2 when it cannot plan, and
 when the model would list a skill from both the plugin and the host (single tier). An agent the
-host holds that the plugin registers too, and the host's router, are one warning, as materialize gives it.
+host holds that the plugin registers too is one warning, as materialize gives it.
 """
 from __future__ import annotations
 
@@ -95,7 +99,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 
-from . import kindskill, materialize, migrations, provenance
+from . import bind, kindskill, materialize, migrations, parse, provenance
 from .adapt import RenderError
 from .materialize import Action, Artifact, MaterializeError, Source, Step
 from .model import SCHEMA_VERSION
@@ -146,7 +150,7 @@ class Held:
 
     @property
     def pristine(self) -> bool:
-        return provenance.digest(self.files) == self.stamp.source_hash
+        return provenance.pristine(self.files, self.stamp.source_hash)
 
 
 @dataclass(frozen=True)
@@ -300,7 +304,7 @@ def judge(host: Path, h: Held, source: Source, a: Artifact | None, now: str, gon
     steps = writes(host, h, a, now, overlay)
     if all(s.action is Action.SAME for s in steps):
         return State.CURRENT, []
-    return (State.STALE if h.pristine or h.files == a.unstamped() else State.HAND_EDITED), steps
+    return (State.STALE if h.pristine or a.unstamped() in (h.files, provenance.plain(h.files)) else State.HAND_EDITED), steps
 
 
 def _acting(steps: list[Step]) -> list[Step]:
@@ -333,13 +337,54 @@ def _kind(h: Held) -> str:
     return PurePosixPath(h.entry).parent.name
 
 
-def _gone(h: Held, a: Artifact | None, companions: set[str], library: bool, router: str, kinds: set[str] | None, homes: tuple[str, ...] = (kindskill.HOME,)) -> str:
+def _refuse_lost_frontmatter(host: Path) -> None:
+    """Stop when the manifest has lost its frontmatter, before a migration gives it a new block that
+    names no target. The next run would read that block and remove what the old one asked for. It is
+    lost when a line stands above it, such as a merge conflict's marker, or when the host holds
+    another harness's library and its manifest is gone or empty. A manifest from schema 1 may have none."""
+    path = host / materialize.MANIFEST
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    if parse.split_frontmatter(text)[0] is not None:
+        return
+    if re.search(r"^(schema-version|targets):", text, re.M):
+        raise UpgradeError(f"{materialize.MANIFEST}: its frontmatter does not start on line 1, so nothing was written. Put the opening `---` on the first line, with every setting between it and the closing `---`, and run upgrade again")
+    held = [f"{materialize.LIBRARY_HOME}/workflow.{t}" for t in materialize.LIBRARY_TARGETS if t != materialize.LIBRARY_TARGET]
+    for folder in (f for f in held if (host / f).is_dir()):
+        raise UpgradeError(f"{materialize.MANIFEST}: it has no frontmatter, and {folder}/ is there for a harness it used to target, so nothing was written. Restore the manifest from git, or delete that folder, and run upgrade again")
+
+
+def _unread(host: Path, overlay: Mapping[str, bytes]) -> list[str]:
+    """What stops the host's manifest from loading, and what the run did about it."""
+    if not (host / materialize.MANIFEST).is_file() or materialize.host_manifest(host, overlay) is not None:
+        return []
+    text = overlay[materialize.MANIFEST].decode("utf-8") if materialize.MANIFEST in overlay else None
+    found = bind.load_manifest(host / materialize.MANIFEST, host, text, set(overlay))[1]
+    return [f"{materialize.MANIFEST} does not load, so its targets are not read and nothing is removed for them: {'; '.join(v.message for v in found)}"]
+
+
+def _library_as_held(ours: list[Held], manifest: materialize.Manifest | None, names: tuple[str, ...] | None, name: str) -> tuple[tuple[str, ...], str]:
+    """The harnesses beside Claude Code the host takes the library for, and the name its router takes.
+
+    A manifest that does not load says neither, and a slip in it must not remove a library or move a
+    router. So the host then keeps the harnesses and the router's name it already holds.
+    """
+    harnesses = materialize.library_targets(manifest, names)
+    if manifest is not None:
+        return harnesses, name
+    held = {t for t in materialize.LIBRARY_TARGETS for h in ours if t != materialize.LIBRARY_TARGET and h.entry.startswith(f"{materialize.LIBRARY_HOME}/workflow.{t}/")}
+    routers = [PurePosixPath(h.entry).parent.name for h in ours if h.stamp.source == materialize.ROUTER and h.entry.startswith(materialize.SKILLS_HOME + "/")]
+    default = PurePosixPath(materialize.ROUTER).parent.name
+    return tuple(t for t in materialize.LIBRARY_TARGETS if t in held or t in harnesses), name or next((r for r in routers if r != default), "")
+
+
+def _gone(h: Held, a: Artifact | None, companions: set[str], library: bool, routers: dict[str, str], kinds: set[str] | None, homes: tuple[str, ...] = (kindskill.HOME,)) -> str:
     """Why the source's version of a held artifact is no file at all, or empty when it is not gone.
 
-    An agent or the router goes with the rendered library, the router moves when the host's name
-    changes (router is where it goes now), and a kind's skill goes when its kind lists no triggers.
+    An agent or a router goes with the rendered library, a harness's library and router go when the
+    manifest no longer targets it, a router moves when the host's name changes (`routers` holds where
+    each goes now, by the folder its harness reads skills from), and a kind's skill goes when its kind lists no triggers.
     `kinds` are the kinds the host's manifest registers, None when it does not load: then no
-    kind's skill can be rendered, so none is gone.
+    kind's skill can be rendered, so none is gone, and nor is any harness's library or router.
     """
     if a is not None:
         return ""
@@ -350,8 +395,13 @@ def _gone(h: Held, a: Artifact | None, companions: set[str], library: bool, rout
         return "its kind lists no triggers" if kinds is not None and _kind(h) in kinds else ""
     if h.entry in companions and not library:
         return "it came with the rendered library, which the host no longer holds"
-    if h.entry in companions and h.stamp.source == materialize.ROUTER and router:
-        return f"the host's router is now in {router}/, named by the manifest's `name` (`operate` without one)"
+    if h.entry.startswith(materialize.LIBRARY_HOME + "/") and library and kinds is not None and h.stamp.source in materialize.LIBRARY_SOURCES:
+        return "the manifest no longer targets the harness it was rendered for"
+    if h.entry in companions and kinds is not None and h.stamp.source in materialize.ROUTERS and routers:
+        home = PurePosixPath(h.entry).parent.parent.as_posix()
+        if home not in routers:
+            return f"the manifest no longer targets the harness that reads {home}/"
+        return f"the host's router is now in {routers[home]}/, named by the manifest's `name` (`workflow` without one)"
     return ""
 
 
@@ -441,7 +491,7 @@ def _moves(held: list[Held], planned: dict[str, Artifact]) -> dict[str, str]:
     out: dict[str, str] = {}
     for path, a in planned.items():
         # A generated folder is where its generator puts it, and the router where the host's name puts it.
-        if path in at or a.entry not in FOLDERS or a.tier is Tier.GENERATED or a.origin in materialize.HOST_SKILLS:
+        if path in at or a.entry not in FOLDERS or a.tier is Tier.GENERATED or a.origin == materialize.ROUTER:
             continue
         match = [h.entry for h in held if h.entry not in planned and h.stamp.factory == a.source.name and h.stamp.source == a.origin and PurePosixPath(h.entry).name == a.entry]
         if len(match) == 1:
@@ -478,20 +528,24 @@ def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), 
         note = f"schema {ahead}, kept: this Substrate reads schema {SCHEMA_VERSION}, and upgrade never downgrades; upgrade Substrate to migrate it"
         verdicts.append(Verdict(materialize.MANIFEST, State.AHEAD, substrate.name, f"schema {ahead}", f"schema {SCHEMA_VERSION}", note))
     else:
+        _refuse_lost_frontmatter(host)
         try:
             migrated = migrations.plan(host, host / materialize.MANIFEST) if (host / materialize.MANIFEST).is_file() else migrations.Plan(SCHEMA_VERSION)
         except migrations.MigrationError as e:
             raise UpgradeError(f"cannot migrate the host, so nothing was written: {e}") from None
     overlay = migrated.overlay
     aimed = targets(host, materialize.host_manifest(host, overlay), names)
+    unread = _unread(host, overlay)
+    if unread:  # what it targets is unknown, so no folder is known to be untargeted
+        aimed = replace(aimed, unconfigured=())
     found, malformed = scan(host, overlay, aimed.watched)
     source = Source.at(plugin) if plugin is not None else substrate
     sources = {s.name: s for s in (substrate, source)}
     ours = [h for h in found if h.stamp.factory in sources]
     others = [f"{h.path}: from {h.stamp.factory} {h.stamp.factory_version}, which this run does not hold; name it with --plugin to upgrade it" for h in found if h.stamp.factory not in sources]
-    # What came with the rendered library: its agents, and the skills Substrate writes for a host
-    # that holds it. Each goes once the library does.
-    companions = {h.entry for h in ours if h.stamp.factory == substrate.name and (PurePosixPath(h.entry).parent.as_posix() == materialize.AGENTS_HOME or h.stamp.source in materialize.HOST_SKILLS)}
+    # What came with the rendered library: its agents and the router. Each goes once
+    # the library does.
+    companions = {h.entry for h in ours if h.stamp.factory == substrate.name and (PurePosixPath(h.entry).parent.as_posix() == materialize.AGENTS_HOME or h.stamp.source in materialize.ROUTERS)}
     bundled = [
         PurePosixPath(h.stamp.source).parent
         for h in ours
@@ -500,7 +554,8 @@ def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), 
     ci = ci or any(h.entry == "/".join(materialize.CI) and h.stamp.factory == substrate.name for h in ours)
     library = library or any(h.entry.startswith(materialize.LIBRARY_HOME + "/") and h.stamp.factory == substrate.name for h in ours)
     own = materialize.own_kinds(host, materialize.host_manifest(host, overlay))
-    b = materialize.keep_own(materialize.build(plugin, tuple(dict.fromkeys(p.as_posix() for p in [*bundled, *map(PurePosixPath, bundles)])), ci, library, materialize.host_name(host, overlay)), own)
+    harnesses, name = _library_as_held(ours, materialize.host_manifest(host, overlay), names, materialize.host_name(host, overlay))
+    b = materialize.keep_own(materialize.build(plugin, tuple(dict.fromkeys(p.as_posix() for p in [*bundled, *map(PurePosixPath, bundles)])), ci, library, name, harnesses), own)
     # A template the source offers is available while no stamp came from it, this run does not
     # bring it, and no skill of the host's holds its name, which taking it would conflict with.
     taken = {PurePosixPath(h.stamp.source).parent.as_posix() for h in ours if h.stamp.factory == source.name}
@@ -518,7 +573,7 @@ def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), 
     materialize.clash(b, kinds)
     # An artifact whose stamp does not parse is listed and left, so nothing is written in its place.
     planned = {a.path: a for a in [*b.artifacts, *kinds] if (a.home if a.entry in FOLDERS else a.path) not in malformed}
-    router = next((a.home for a in b.artifacts if a.origin == materialize.ROUTER), "")
+    routers = {PurePosixPath(a.home).parent.as_posix(): a.home for a in b.artifacts if a.origin == materialize.ROUTER}
     moves = _moves(ours, planned)
     steps: list[Step] = []
     for h in sorted(ours, key=lambda h: h.path):
@@ -526,7 +581,7 @@ def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), 
         moved = a.home if h.entry in moves else ""
         if moved:
             a = replace(a, home=PurePosixPath(h.entry).parent.as_posix())
-        why = _gone(h, a, companions, library, router, registered, aimed.homes)
+        why = _gone(h, a, companions, library, routers, registered, aimed.homes)
         orphaned = _rendered(h) and a is None and registered is not None and _kind(h) not in registered and not why
         state, run = judge(host, h, src, a, now, bool(why), overlay, orphaned)
         note = (f"moved from {moved}, " if moved else "") + _note(state, h, src, run, why)
@@ -549,18 +604,16 @@ def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), 
 
     steps += _acting(materialize.settings(host, b.hooks) + materialize.gitignore(host))
     text = overlay[materialize.MANIFEST].decode("utf-8") if materialize.MANIFEST in overlay else None
-    steps += _acting(materialize.manifest(host, b, sorted({a.path for a in [*b.artifacts, *kinds]} | {h.entry for h in found}), now, text))
+    steps += _acting(materialize.manifest(host, b, sorted({a.path for a in [*b.artifacts, *kinds] if a.origin != materialize.ROUTER} | {h.entry for h in found if h.stamp.source not in materialize.ROUTERS}), now, text))
     materialize.leaks(steps)
     # A migrated file goes in first, unless a later step writes or removes it from the migrated state.
     later = {s.path for s in steps}
     steps = [Step(p, Action.WRITE, data, os.access(host / p, os.X_OK)) for p, data in sorted(overlay.items()) if p not in later] + steps
     skills = {h.entry: h.stamp.source for h in ours if h.stamp.factory == source.name and h.entry.endswith("/" + BUNDLE) and h.entry not in companions}
-    skills |= {a.path: a.origin for a in b.artifacts if a.source == source and a.entry == BUNDLE and a.origin not in materialize.HOST_SKILLS}
+    skills |= {a.path: a.origin for a in b.artifacts if a.source == source and a.entry == BUNDLE and a.origin != materialize.ROUTER}
     materialize.single_tier(source, {p: (materialize.held(host, steps, p) or "", origin) for p, origin in skills.items()})
-    hosted = {h.entry: h.stamp.source for h in ours if h.entry in companions and h.stamp.source in materialize.HOST_SKILLS}
-    hosted |= {a.path: a.origin for a in b.artifacts if a.origin in materialize.HOST_SKILLS}
-    agents = {h.entry for h in ours if h.entry in companions and h.entry not in hosted} | {a.path for a in b.artifacts if a.home == materialize.AGENTS_HOME}
-    warnings = materialize.clashes(own) + materialize.twice(host, steps, substrate, agents, hosted)
+    agents = {h.entry for h in ours if h.entry in companions and h.stamp.source not in materialize.ROUTERS} | {a.path for a in b.artifacts if a.home == materialize.AGENTS_HOME}
+    warnings = unread + materialize.clashes(own) + materialize.twice(host, steps, substrate, agents)
     return Plan(tuple(verdicts), tuple(steps), tuple(others), b.left_out, tuple(warnings), migrated, tuple(f"{p}: {why}" for p, why in sorted(malformed.items())), _untracked(host, found, malformed), available, aimed)
 
 

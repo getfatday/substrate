@@ -14,9 +14,9 @@ stateDiagram-v2
 
 | from | to | when |
 |---|---|---|
-| draft | approved | Each PR does one thing, is useful by itself, and has one check that can pass or fail. Where one does not, split it, leave the status at draft, and ask for the go on the split plan. Else, on the operator's go, set approved-by to their name and approved-on to its date. |
+| draft | approved | Each PR does one thing, is useful by itself, and has one check that can pass or fail, the done predicate in its Live box. That check fails on trunk with the PRs it waits for or, when the PR changes no behavior, compares its output with trunk's. Where a PR falls short, split it or rewrite its check, leave the status at draft, and ask for the go on the changed plan. Else, on the operator's go, set approved-by to their name and approved-on to its date. |
 | approved | in-progress | The first PR started. |
-| in-progress | done | Every box of every PR is checked. |
+| in-progress | done | Every PR is dropped, or has every box checked and nobody holding it. |
 
 `done` is final: nothing moves out of it.
 

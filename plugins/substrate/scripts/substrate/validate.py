@@ -9,7 +9,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import adapt, parse
+from . import adapt, parse, steps
 from .history import Base
 from .model import ANY_KIND, RESERVED, Field, FieldType, Format, Instance, Kind, Link, Note, Role, Source, Violation, reference
 
@@ -177,7 +177,8 @@ def field_required(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violati
         return
     for f in kind.fields:
         if f.required and _empty(_effective(inst, f.name, kind, ctx)):
-            yield Violation(inst.path, "field-required", f"{kind.name} requires `{f.name}`", f"add {_where(f)}")
+            bare = f.source is Source.TABLE and inst.fields.get(f.name) == []  # the table is there, with no row
+            yield Violation(inst.path, "field-required", f"{kind.name} requires `{f.name}`", f"add a row to the table under `## {f.pattern}`" if bare else f"add {_where(f)}")
 
 
 # Each reserved field's type, as a link is read before lint resolves it: a link is text, and
@@ -186,6 +187,7 @@ RESERVED_CHECKS: dict[str, tuple[Callable[[object], bool], str]] = {
     "bool": (lambda v: isinstance(v, bool), "a bool"),
     "link": (lambda v: isinstance(v, str), "a link"),
     "links": (lambda v: isinstance(v, str) or _strs(v), "a link or a list of links"),
+    "string": (lambda v: isinstance(v, str), "text in quotes"),
 }
 
 
@@ -278,38 +280,6 @@ def lines_max(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
         yield Violation(inst.path, "lines-max", f"the body runs {inst.lines} lines, past {kind.name}'s {kind.lines_max}", f"cut the body to {kind.lines_max} lines, or move the long part to a file or a comment it links to")
 
 
-# A plan's section for one PR, and the line in it that names the PRs it waits for: with or without a
-# checkbox or bold, and run on over indented lines.
-STEP = re.compile(r"^## PR[ -]#?([\w.-]+)", re.M)
-WAITS = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?(?:\[[ xX]\][ \t]*)?\**Depends on\**:\**[ \t]*(.*(?:\n[ \t]+[^\s*+-].*)*)", re.M | re.I)
-WAITS_FOR_NONE = frozenset(("trunk", "main", "master", "nothing", "none", "-", "\N{EN DASH}", "\N{EM DASH}"))
-
-
-def _waits(line: str, known: Collection[str]) -> Iterator[str]:
-    """The ids a `Depends on:` line names. A word is one when it is a PR of the plan or follows `PR`. A
-    word alone is one too when it looks like an id, with a capital, a digit or a hyphen in it, so that a
-    typing error is found. The rest is prose, and so is a list that a phrase begins, such as "the
-    owner's answers to Q1 and Q2". `#26` is a pull request outside the plan."""
-    by_case = {i.casefold(): i for i in known}
-    line = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line)
-    for phrase in re.split(r"[,;\n]", re.sub(r"\([^)]*\)", "", re.sub(r"[`*\"]", "", line))):
-        prose = False
-        for part in re.split(r"[&+/]|\band\b|\bor\b", phrase.replace("n/a", "none").replace("N/A", "none")):
-            words = [w.rstrip(".:") for w in part.split()]
-            for n, raw in enumerate(words):
-                word = re.sub(r"^PR-", "", raw).lstrip("#")
-                alone = len(words) == 1 and not prose
-                if word in known:
-                    yield word
-                elif alone and word.casefold() in by_case:
-                    yield by_case[word.casefold()]
-                elif word and word.casefold() not in WAITS_FOR_NONE and not re.fullmatch(r"#\d+", raw) and (
-                    n > 0 and words[n - 1] in ("PR", "PRs") or alone and re.search(r"[A-Z\d-]", word)
-                ):
-                    yield word
-            prose = prose or len(words) > 1 and words[0] not in ("PR", "PRs")
-
-
 def _labels(prose: str, word: str) -> bool:
     """Whether a line of the plan opens with this word as its label, as an open question `Q1` does. A
     PR may wait for one of those too."""
@@ -320,17 +290,17 @@ def depends_on(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
     """Each `## PR <id>` section has an id of its own and says what it waits for, each PR it waits for
     has a section, and no PR waits for itself, directly or through others. One violation for each
     fault, and one for the first loop."""
-    starts = list(STEP.finditer(inst.prose))
+    starts = list(steps.STEP.finditer(inst.prose))
     ends = [h.start() for h in re.finditer(r"^## ", inst.prose, re.M)] + [len(inst.prose)]
     known = {m[1] for m in starts}
     waits: dict[str, list[str]] = {}
     for m in starts:
-        lines = [line for line in WAITS.findall(inst.prose[m.end():next(e for e in ends if e > m.start())]) if line.strip()]
+        lines = [line for line in steps.WAITS.findall(inst.prose[m.end():next(e for e in ends if e > m.start())]) if line.strip()]
         if m[1] in waits:
             yield Violation(inst.path, "depends-on", f"two sections are `## PR {m[1]}`", "give each PR an id of its own")
         if not lines:
             yield Violation(inst.path, "depends-on", f"PR {m[1]} does not say what it waits for", "add `- [ ] Depends on: <the PR ids it waits for, or trunk>`")
-        waits.setdefault(m[1], []).extend(i for line in lines for i in _waits(line, known))
+        waits.setdefault(m[1], []).extend(i for line in lines for i in steps.waits(line, known))
     for step, ids in waits.items():
         for i in ids:
             if i not in waits and not _labels(inst.prose, i):
@@ -397,6 +367,83 @@ def goal_covered(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation
     silent = [n for n, r in _parts(served.prose).items() if n not in said and not PROVEN.search(r.get("proof", "")) and not DROPPED.search(r.get("proof", ""))]
     if silent:
         yield Violation(inst.path, "goal-covered", f"the plan says nothing of {', '.join('#' + n for n in silent)} of {served.path}", "name each by its number: the PR that moves it, or what must be known before a PR can")
+
+
+# What each table of a work model needs, and a row's evidence: a path, then a quote from that file.
+WORK = {"actors": ("actor", "does"), "documents": ("document", "lives", "states", "type"), "steps": ("#", "actor", "reads", "does", "result", "moves", "starts"), "rules": ("when", "then", "held by")}
+QUOTED = re.compile(r'([^"]+?):?\s*"(.*\S.*)"')
+
+
+def listed(cell: str) -> list[str]:
+    """The entries of a cell that holds a list."""
+    return [entry.strip() for entry in cell.split(",") if entry.strip()]
+
+
+def documents(cell: str) -> list[tuple[str, str]]:
+    """Each document a step's cell names, with the state it gives, or an empty one: `invoice: draft, price list`."""
+    return [(name.strip(), state.strip()) for name, _, state in (entry.partition(":") for entry in listed(cell))]
+
+
+def _source_folder(home: Path, named: str) -> Path | None:
+    """The folder `named` from `home`, or None when it names none."""
+    try:
+        folder = (home / named).resolve()
+        return folder if folder.is_dir() else None
+    except (OSError, RuntimeError, ValueError):  # as in _source_text
+        return None
+
+
+def _source_text(source: Path, path: str, model: Path) -> str | None:
+    """The file's words, one space apart, or None when `path` names no file in the source other than the model."""
+    try:
+        file = (source / path).resolve()
+        if file.is_file() and file.is_relative_to(source) and file != model.resolve():
+            return " ".join(file.read_text(encoding="utf-8", errors="replace").split())
+    except (OSError, RuntimeError, ValueError):  # a name too long, a symlink loop before Python 3.13, a NUL byte
+        pass
+    return None
+
+
+def work_traced(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
+    """Each row quotes its source word for word, and a step names only what the file defines."""
+    def bad(message: str, hint: str) -> Violation:
+        return Violation(inst.path, "work-traced", message, hint)
+
+    tables = {name: inst.fields.get(name) or [] for name in WORK}
+    lacking = [bad(f"`## {name.capitalize()}` lacks the column `{column}`", "add it, in the order the work-model kind shows") for name, rows in tables.items() for column in (*WORK[name], "evidence") if rows and column not in rows[0]]
+    if lacking:
+        yield from lacking
+        return
+    given, texts = str(inst.fields.get("source", ".")), {}
+    source = _source_folder(inst.file.parent, given)
+    if source is None:
+        yield bad(f"`source` names `{given}`, which is no folder", "name the folder the evidence paths start from, relative to the model's own folder")
+        return
+    for name, rows in tables.items():
+        for n, row in enumerate(rows, 1):
+            where, m = f"step {row['#']}" if name == "steps" else f"{name} row {n}", QUOTED.fullmatch(row["evidence"])
+            if m is None:
+                yield bad(f"{where} has no evidence", 'write a path, then a quote from that file, such as `README.md "opens each invoice"`')
+                continue
+            if m[1] not in texts:
+                texts[m[1]] = _source_text(source, m[1], inst.file)
+            if texts[m[1]] is None:
+                yield bad(f"{where} quotes `{m[1]}`, which is no file in the source", "name the file by its path from the source's folder")
+            elif " ".join(m[2].split()) not in texts[m[1]]:
+                yield bad(f"{where} quotes \"{m[2]}\", which is not in `{m[1]}`", "copy the words exactly, or drop the row when nothing states it")
+    actors = {row["actor"] for row in tables["actors"]}
+    states = {row["document"]: listed(row["states"]) for row in tables["documents"]}
+    numbers = [row["#"] for row in tables["steps"]]
+    for number in sorted({n for n in numbers if numbers.count(n) > 1}):
+        yield bad(f"{numbers.count(number)} steps are numbered {number}", "give each a number of its own")
+    for row in tables["steps"]:
+        named = dict.fromkeys(documents(row["reads"]) + documents(row["moves"]))
+        undefined = [f"the actor `{row['actor']}`"] if row["actor"] not in actors else []
+        undefined += [f"the document `{d}`" for d in dict.fromkeys(d for d, _ in named) if d not in states]
+        undefined += [f"the state `{state}` of `{d}`" for d, state in named if state and d in states and state not in states[d]]
+        undefined += [f"step {n}" for n in listed(row["starts"]) if n not in numbers]
+        for what in undefined:
+            yield bad(f"step {row['#']} names {what}, which the file does not define", "add its row, or name one that is there")
 
 
 def _link_values(inst: Instance, kind: Kind) -> Iterator[tuple[Field, str]]:
@@ -491,6 +538,42 @@ def approval_signed(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violat
         yield Violation(inst.path, "approval-signed", f"`{life.field}` is `{now}`, and {' and '.join(unset)} {'is' if len(unset) == 1 else 'are'} not set", f"set {' and '.join(unset)} from the owner's go, or set `{life.field}` back to {' or '.join(f'`{s}`' for s in life.starts)}")
 
 
+EVIDENCE = re.compile(r"^## Evidence[ \t]*\n(.*?)(?=^## |\Z)", re.M | re.S)
+
+
+def evidence_linked(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
+    """A file that has left its lifecycle's start links at least one piece of evidence."""
+    life = kind.lifecycle
+    if life is None:
+        return
+    now = inst.fields.get(life.field)
+    if now not in kind.field(life.field).values or now in life.starts:
+        return
+    section = EVIDENCE.search(inst.prose)
+    if section is None or not PROVEN.search(section[1]):
+        yield Violation(inst.path, "evidence-linked", f"`{life.field}` is `{now}`, and `## Evidence` links nothing", f"link what was seen under `## Evidence`, or set `{life.field}` back to {' or '.join(f'`{s}`' for s in life.starts)}")
+
+
+def steps_kept(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
+    """A plan keeps each step it had when its owner approved it, and ends only when each is done or
+    dropped. A plan that had ended before the change keeps passing, and so does one new to the repository."""
+    life, base = kind.lifecycle, ctx.base
+    if life is None or base is None or inst.path not in base.texts:
+        return
+    now, text = inst.fields.get(life.field), base.texts[inst.path]
+    before, found = _state_before(text, kind) if text is not None else None, steps.read(inst.prose)
+    if before is not None and before not in life.starts:
+        have = {s.id for s in found}
+        for s in steps.read(parse.parse_document(text).prose):
+            if s.id not in have:
+                yield Violation(inst.path, "steps-kept", f"PR {s.id}, \"{s.subject}\", is gone since {base.rev}", "put its section back. When the owner dropped it, add `Dropped: \"<their words>\"` under its boxes")
+    if now in kind.field(life.field).values and not life.next(now) and before not in (None, now):
+        for s in found:
+            if not s.settled:
+                why = f"still has {', '.join(s.unchecked)} unchecked" if s.unchecked else "is still held" if "Held by" in s.marks else "has no box"
+                yield Violation(inst.path, "steps-kept", f"`{life.field}` is `{now}`, and PR {s.id} {why}", f"finish PR {s.id}, or set `{life.field}` back")
+
+
 def capability_unhandled(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
     """An adapter must render every step: have each capability a step needs, or give its skip line.
 
@@ -566,10 +649,13 @@ RULES: dict[str, Check] = {
     "depends-on": depends_on,
     "goal-delivered": goal_delivered,
     "goal-covered": goal_covered,
+    "work-traced": work_traced,
     "link-unresolved": link_unresolved,
     "bundle-path-unresolved": bundle_path_unresolved,
     "status-transition": status_transition,
     "approval-signed": approval_signed,
+    "evidence-linked": evidence_linked,
+    "steps-kept": steps_kept,
     "capability-unhandled": capability_unhandled,
     "name-unmatched": name_unmatched,
     "frontmatter-yaml": frontmatter_yaml,

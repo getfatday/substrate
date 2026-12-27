@@ -1,7 +1,7 @@
 {
   "name": "plan",
   "description": "A multi-phase plan: what changes, its PRs in landing order with their boxes, and what stays unproven.",
-  "purpose": "A plan is the file multi-phase-plan step 3 writes from `skills/workflow/templates/plan.md` before any PR starts. Each PR is a `## PR <id>: <subject>` section of boxes: Depends on, Files, Change, Result, Unit, Live and Perf. Session pickup reads its `status` and its unchecked boxes as the work still pending. The template's `type: plan` line names the kind wherever the file sits, so `check`, the guard, lint and events see it outside the default folder too. figure-it-out's phase list is not a plan; it stays in its decision log (D88). The status only moves forward (D98): a plan that changes after its go is a new plan file. Each PR section names the PRs it waits for on a `Depends on:` line, and `check` reports one that is not in the plan and PRs that wait for each other. `check` also reports a plan that leaves `draft` with no `approved-by` or `approved-on`. It names its description on a `Description:` line, and the eval that gates a PR is named on an `Eval:` line. A link names its file by its GitHub URL, which a PR body posted to the forge needs, or by its path, and `check` reports one whose file was moved, renamed or deleted (D152).",
+  "purpose": "A plan is the file multi-phase-plan step 3 writes from `skills/workflow/templates/plan.md` before any PR starts. Each PR is a `## PR <id>: <subject>` section of boxes: Depends on, Files, Change, Result, Unit, Live and Perf. Session pickup reads its `status` and its unchecked boxes as the work still pending. The template's `type: plan` line names the kind wherever the file sits, so `check`, the guard, lint and events see it outside the default folder too. figure-it-out's phase list is not a plan; it stays in its decision log (D88). The status only moves forward (D98): a plan that changes after its go is a new plan file. Each PR section names the PRs it waits for on a `Depends on:` line, and `check` reports one that is not in the plan and PRs that wait for each other. A line under a PR's boxes says how far it got, and `python3 .substrate/substrate plan` writes the first three: `Held by:` names who works on it (`claim`), `Left:` the branch where somebody stopped and why (`release`), and `Landed:` where it arrived (`land`). `Dropped:` quotes the owner's words that took the PR out, and is written by hand. `steps-kept` reports a PR section that is gone after the go, and a plan set to `done` while a PR is not: a PR is done when every box is checked and nobody holds it, or when it is dropped. `check` also reports a plan that leaves `draft` with no `approved-by` or `approved-on`. Each PR section names its description on a `Description:` line, and the eval that gates a PR is named on an `Eval:` line. A link names its file by its GitHub URL, which a PR body posted to the forge needs, or by its path, and `check` reports one whose file was moved, renamed or deleted (D152).",
   "writer": "skills/workflow/playbooks/multi-phase-plan.md",
   "template": "skills/workflow/templates/plan.md",
   "files": ["docs/plans/*.md"],
@@ -21,18 +21,18 @@
     {"heading": "Landing order and dependencies", "required": true, "about": "The PR ids in landing order, which branch from trunk, which wait for which."},
     {"heading": "What stays unproven", "required": true, "about": "What no box proves, and why."}
   ],
-  "rules": ["depends-on", "goal-covered", "approval-signed"],
+  "rules": ["depends-on", "goal-covered", "approval-signed", "steps-kept"],
   "lifecycle": {
     "start": ["draft"],
     "moves": [
-      {"from": "draft", "to": "approved", "when": "Each PR does one thing, is useful by itself, and has one check that can pass or fail. Where one does not, split it, leave the status at draft, and ask for the go on the split plan. Else, on the operator's go, set approved-by to their name and approved-on to its date."},
+      {"from": "draft", "to": "approved", "when": "Each PR does one thing, is useful by itself, and has one check that can pass or fail, the done predicate in its Live box. That check fails on trunk with the PRs it waits for or, when the PR changes no behavior, compares its output with trunk's. Where a PR falls short, split it or rewrite its check, leave the status at draft, and ask for the go on the changed plan. Else, on the operator's go, set approved-by to their name and approved-on to its date."},
       {"from": "approved", "to": "in-progress", "when": "The first PR started."},
-      {"from": "in-progress", "to": "done", "when": "Every box of every PR is checked."}
+      {"from": "in-progress", "to": "done", "when": "Every PR is dropped, or has every box checked and nobody holding it."}
     ]
   },
   "hooks": [
     {"from": "draft", "to": "approved", "hook": "guard", "does": "`approved-by` and `approved-on` are set", "message": "Execution starts on the operator's explicit go: set approved-by and approved-on first."},
-    {"from": "in-progress", "to": "done", "hook": "guard", "does": "every box of every PR is checked", "skill": "skills/principle-prove-it-works/SKILL.md"}
+    {"from": "in-progress", "to": "done", "hook": "guard", "does": "every PR is dropped, or has every box checked and nobody holding it", "skill": "skills/principle-prove-it-works/SKILL.md"}
   ],
   "scoped": [
     {"operation": "transition to done", "runs": "skills/principle-sequence-verifiable-units/SKILL.md", "why": "each PR ends in a check before the plan is done"}

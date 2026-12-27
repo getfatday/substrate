@@ -18,7 +18,8 @@ because a stamp would change what they mean (expected outputs, JSON, data, a lic
     tier             plugin | materialized | generated | detached
     generated-at     when the factory wrote it, UTC, to the second
     source-hash      digest() of the artifact's files as the factory wrote them, the entry
-                     without its stamp. A copy that no longer hashes to it was edited by hand.
+                     without its stamp. A copy that no longer hashes to it was edited by hand,
+                     unless only its line endings became Windows ones (pristine()).
 
 Substrate writes only this form. It also reads the document plugin's two (plugin_form()), so a
 host that took artifacts from that plugin can upgrade: a skill's or command's stamp in its
@@ -211,9 +212,10 @@ def syntax(path: str | Path) -> tuple[str, str]:
 
 
 def _line(path: str | Path) -> re.Pattern[str]:
-    """A whole stamp line, with the line break before it; the one after it is not consumed."""
+    """A whole stamp line, with the line break before it; the one after it is not consumed.
+    Either break may be a Windows one."""
     opening, closing = syntax(path)
-    return re.compile(f"\n{re.escape(opening)}{MARKER} (.*){re.escape(closing)}(?=\n|\\Z)")
+    return re.compile(f"\r?\n{re.escape(opening)}{MARKER} (.*?){re.escape(closing)}(?=\r?\n|\\Z)")
 
 
 def normal(text: str) -> str:
@@ -230,7 +232,8 @@ def split(text: str, path: str | Path) -> tuple[str, Provenance | None]:
     if not found:
         return text, None
     m = found[-1]
-    return text[: m.start()] + text[m.end() + 1 :], Provenance.from_json(m.group(1))
+    after = text[m.end() :].removeprefix("\r").removeprefix("\n")
+    return text[: m.start()] + after, Provenance.from_json(m.group(1))
 
 
 def stamp(text: str, provenance: Provenance, path: str | Path) -> str:
@@ -255,6 +258,18 @@ def digest(files: Mapping[str, bytes]) -> str:
     """
     listing = "".join(f"{hashlib.sha256(data).hexdigest()}  {path}\n" for path, data in sorted(files.items()))
     return "sha256:" + hashlib.sha256(listing.encode()).hexdigest()
+
+
+def plain(files: Mapping[str, bytes]) -> dict[str, bytes]:
+    """The files with each Windows line ending made `\\n`. A file git takes for binary, by a NUL in
+    its first 8000 bytes, stays as it is, since git never changes its line endings."""
+    return {path: data if b"\0" in data[:8000] else data.replace(b"\r\n", b"\n") for path, data in files.items()}
+
+
+def pristine(files: Mapping[str, bytes], source_hash: str) -> bool:
+    """Whether an artifact's files are the ones `source_hash` was taken over. Git on Windows can
+    change their line endings by itself, so that alone is no edit."""
+    return source_hash in (digest(files), digest(plain(files)))
 
 
 def covered(entry: Path, read: Callable[[Path], bytes] = Path.read_bytes) -> dict[str, bytes]:

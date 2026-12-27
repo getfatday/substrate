@@ -35,9 +35,10 @@ from pathlib import Path
 
 from . import bind, define, parse, sidecar
 from .children import child_glob
-from .model import BUILTIN, RESERVED as CARRIED, Child
+from .model import BUILTIN, RESERVED, Child
 
 TYPES = sidecar.TYPES
+CARRIED = RESERVED.keys() - {"depends-on", "checked-at"}  # the plugin has neither, so a type that declares one keeps its own
 REPORT = ".substrate/migration.md"
 SOURCE = "scripts/substrate/migrate.py"
 SKILLS = Path(".claude/skills")

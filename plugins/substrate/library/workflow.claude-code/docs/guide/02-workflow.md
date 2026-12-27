@@ -112,7 +112,7 @@ A long chat accumulates context from the last task. When you change subjects, sa
 
 ## Give parallel work its own machine
 
-If you run several agents against one repository on one computer, they will fight over the working tree, the ports, and the build output. The cleanest isolation is a [subagent with `isolation: "worktree"`](https://code.claude.com/docs/en/sub-agents). Each one gets its own checkout and branch, so its edits and build output never touch another agent's. Ask the parent chat to give each worker its own worktree.
+If you run several agents against one repository on one computer, they will fight over the working tree, the ports, and the build output. The cleanest isolation is a [subagent with `isolation: "worktree"`](https://code.claude.com/docs/en/sub-agents). Each one gets its own checkout and branch, so its edits and build output never touch another agent's. Ask the parent chat to give each worker its own worktree. A worktree still shares your computer. For work that must go on when it is off, start a [cloud session](https://code.claude.com/docs/en/claude-code-on-the-web) with `claude --cloud "<task>"`, which gets its own machine.
 
 When the work has to stay local, ask for a worktree up front:
 

@@ -17,7 +17,7 @@ created `max-stubs` new files. Each dispatch appends one JSON line to `.cache/su
 
 The root is `--portfolio`, else the nearest folder at or above the working one that holds
 `.substrate/manifest.md`. An error prints `ERROR: ...` on stderr and exits 2. The event names, their
-payloads, the condition grammar and the trace are skills/dispatch/references/event-schema.md.
+payloads, the condition grammar and the trace are skills/events/references/event-schema.md.
 """
 from __future__ import annotations
 

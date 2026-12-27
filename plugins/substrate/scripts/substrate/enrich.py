@@ -185,6 +185,8 @@ class Host:
     kinds: dict[str, Kind]
     instances: tuple[Instance, ...]
     broken: Mapping[str, str]  # a kind definition or logic file that does not load -> why
+    linkable: tuple[Instance, ...] = ()  # everything a link may name: every instance and kind definition
+    unread: tuple[str, ...] = ()  # the files `check` cannot read
 
     @classmethod
     def load(cls, root: Path, manifest_path: Path | None = None) -> Host:
@@ -197,10 +199,11 @@ class Host:
         manifest, found = bind.load_manifest(path, root)
         if manifest is None:
             raise EnrichError("the manifest does not load: " + "; ".join(f"{v.file}: {v.message}" for v in found))
-        kinds, _, broken = bind.load_kinds(manifest, root)
+        kinds, definitions, broken = bind.load_kinds(manifest, root)
         skip = {manifest.path, index.path(manifest), routes.path(manifest)} | set(manifest.kinds.values())
-        instances, _, _ = bind.scan(root, manifest, kinds, skip)
-        return cls(root, manifest, kinds, tuple(i for i in instances if lint.in_scope(i.path)), {v.file: v.message for v in broken})
+        instances, scanned, _ = bind.scan(root, manifest, kinds, skip)
+        return cls(root, manifest, kinds, tuple(i for i in instances if lint.in_scope(i.path)), {v.file: v.message for v in broken},
+                   (*definitions, *instances), tuple(v.file for v in scanned if v.rule_id in bind.PARSE_RULES.values() and lint.in_scope(v.file)))
 
     def kind(self, name: str) -> Kind:
         if name in self.kinds:

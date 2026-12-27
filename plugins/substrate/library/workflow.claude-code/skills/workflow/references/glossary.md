@@ -12,7 +12,8 @@ A retired word is allowed in two places. One is inside a term of this table, as 
 | pr-description | PR description | `pr-description` | | |
 | decision-log | decision log | `decision-log` | `decision trail`, `audit trail`, `trail` | show-me-your-work's `decisions.tsv`. |
 | attempt-log | attempt log | `attempt-log` | `decision.tsv` | hillclimb's `attempts.tsv`, one row per attempt. Its old name was one letter from `decisions.tsv`. |
-| preregistration | preregistration | `eval-result` | | The kind keeps the name `eval-result` until it splits into a preregistration and a result. |
+| agent-record | agent record | `agent-record` | | autopilot's `agents.tsv`, one row each time an agent's state changes. |
+| preregistration | preregistration | `eval-result` | | The kind is `eval-result` because the same file takes the result, in its `Result` section, once the runs are graded. |
 | resume-note | resume note | `resume-note` | | `RESUME.md`, which pause-safely writes and session pickup reads. |
 | kickoff | kickoff | | `brief` | The prompt that starts a subagent or another session. `worker.md` names it. |
 | brief | state brief | | `capsule` | recall's reply. Its first section is the summary. |
@@ -31,7 +32,7 @@ A retired word is allowed in two places. One is inside a term of this table, as 
 | rubric | rubric | | | |
 | throughput-checkpoint | throughput checkpoint | | `checkpoint` | The four todo items a code playbook writes. A row in the decision log, a resume note and a check-in with the user are not checkpoints. |
 | verification-skill | verification skill | `skill` | `control skill`, `verify skill` | A project skill that drives the app the way a user does. A formal verification skill runs a model checker or a prover instead. |
-| feature-map | feature map | | | |
+| feature-map | feature map | `feature-map` | | One file per feature in a verification skill's `features/` folder, and the README that lists them. The kind types each feature's file. |
 | coverage-record | coverage record | | | |
 | statechart-report | statechart report | | | |
 | lesson | lesson | | `learnings` | What reflect, correct and no-prose turn into an edit. |

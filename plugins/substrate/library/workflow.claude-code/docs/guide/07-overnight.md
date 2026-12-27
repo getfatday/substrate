@@ -1,6 +1,6 @@
 # Run work while you sleep
 
-This is the payoff for everything before it. An agent you can trust to verify its own work is an agent you can leave alone with a hard task. What makes that safe isn't hope. It's a checkable finish condition, an isolated worktree, and a decision log you audit in the morning.
+This is the payoff for everything before it. An agent you can trust to verify its own work is an agent you can leave alone with a hard task. What makes that safe isn't hope. It's a checkable finish condition, an isolated worktree or a cloud session, and a decision log you audit in the morning.
 
 ![She waves goodnight from the door while robots keep the factory running, one updating a DECISION LOG wall board under a BUILD LOOP ACTIVE sign.](./images/overnight.jpg)
 
@@ -84,6 +84,32 @@ The contract above drives one task to one finish condition. Some nights hold mor
 ```text
 /workflow autopilot these five changes, but don't merge. i'll land them in the morning.
 ```
+
+When the changes wait for each other, hand over an approved plan instead of a queue. Each change in the plan says what it waits for and which files it touches, so the agent runs side by side what it can and the rest in order:
+
+```text
+/workflow run docs/plans/new-store.md with full autopilot.
+```
+
+The plan file is the run's memory. The agent keeps it on a pushed branch of its own, `plan/new-store` here, and records each step there. `Held by:` says who works on a step and on which branch, `Left:` says what a stopped agent left behind and what is missing, and `Landed:` says where the finished step arrived. The copy on your main branch does not change while the run goes on, so read the one on the plan's branch.
+
+In a repository set up with Substrate, which has a `.substrate/` folder holding its checker, you can ask where the run stands:
+
+```sh
+git fetch origin
+git switch plan/new-store
+python3 .substrate/substrate plan next docs/plans/new-store.md
+```
+
+It prints a line for each step, `done`, `running`, `ready`, `waiting` or `dropped`, and ends with the steps that can start now. It changes nothing.
+
+When the session that ran the plan is gone, open a new one and point it at the same file:
+
+```text
+/workflow go on with docs/plans/new-store.md. another session started it. don't redo finished steps.
+```
+
+The new session reads the plan's branch, looks up who holds each step, and leaves alone what somebody still works on. It takes over the steps whose holder is gone, from the branch their work is on.
 
 A whole program, such as a migration across many packages, has no playbook of its own. `/workflow` routes large or cross-cutting work to [`/figure-it-out`](../../skills/figure-it-out/SKILL.md), which designs one rigorous run for it:
 

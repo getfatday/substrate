@@ -20,6 +20,14 @@ Run it again whenever your habits drift:
 
 Update mode mines only the history since the skill last changed. It keeps rules you haven't contradicted, revises the ones with new evidence, and adds sections only for new patterns.
 
+Name a team and the same flow runs for all of you:
+
+```text
+/automate-me automate team: the billing team, Ana, Ben and Chloe
+```
+
+It reads what each member left where the others can see it, such as review comments and commits, and never a colleague's chats. A habit counts once two members show it. Where members disagree it writes no rule and asks on the PR, which stays open until each member approves.
+
 ## Capture a session's lessons with `/reflect`
 
 Right after a task that taught you something, run:
@@ -29,6 +37,14 @@ Right after a task that taught you something, run:
 ```
 
 [`/reflect`](../../skills/reflect/SKILL.md) reads the transcript, keeps only lessons that would change a future agent's work, and sorts the proposals into `Accepted`, `Rejected`, and `Backlog`. It waits for your approval before any skill changes. Approve a proposal only if it would change a future decision. One weird session is an anecdote, not a rule.
+
+Name a review instead, and each finding that held goes back to the skill that let it through:
+
+```text
+/reflect on the review comments on PR 42
+```
+
+The proposal quotes the line that allowed the defect, and names a test that today's text should fail.
 
 ## Fix the environment with `/correct`
 

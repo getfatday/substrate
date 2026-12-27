@@ -129,7 +129,7 @@ SHAPE = {
 
 INDEX_NOTE = "the folder's index, which create fills"
 # The rules a kind's answers choose, by name. Define adds every other rule from what the answers declare.
-CHOSEN = ("section-order", "sections-closed", "depends-on", "goal-delivered", "goal-covered", "approval-signed")
+CHOSEN = ("section-order", "sections-closed", "depends-on", "goal-delivered", "goal-covered", "approval-signed", "steps-kept", "evidence-linked")
 
 
 class DefineError(Exception):
@@ -379,6 +379,8 @@ def parse_answers(data: object, manifest: Manifest, reserve: bool = True, hosted
         ("link-unresolved", any(f.target for f in fields)),
         ("status-transition", lifecycle is not None),
         ("approval-signed", "approval-signed" in chosen),
+        ("evidence-linked", "evidence-linked" in chosen),
+        ("steps-kept", "steps-kept" in chosen),
     ) if used]
     description = _line(top["description"], "description")
     triggers = _triggers(name, top.get("triggers", []))
@@ -656,6 +658,8 @@ def render_edit(a: Answers) -> str:
     if required:
         steps.append(f"Keep every required section: {', '.join(required)}. Rename or remove one only after you change the kind.")
     steps += _limits(k)
+    if "steps-kept" in k.rules:
+        steps.append("Keep every `## PR <id>` section once the plan is approved. Let `python3 .substrate/substrate plan` write the `Held by:`, `Left:` and `Landed:` lines, and write `Dropped: \"<the owner's words>\"` by hand when the owner takes a PR out.")
     for f in k.fields:
         if f.target:
             target = "file of any kind" if f.target == ANY_KIND else f.target
