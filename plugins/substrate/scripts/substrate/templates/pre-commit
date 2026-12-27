@@ -1,8 +1,8 @@
 #!/bin/sh
 # Substrate's pre-commit check: refuse a commit whose staged files break their kinds.
 #
-# git runs this file once core.hooksPath names its folder. The SessionStart hook in
-# .claude/settings.json sets that in each clone, unless the host runs its own hooks.
+# git runs this file once core.hooksPath names its folder, which git does not carry to a clone.
+# Turn it on with `git config core.hooksPath .substrate/hooks`, unless the host runs its own hooks.
 # It checks what the commit records, the index, against HEAD, so each commit is one step of
 # every lifecycle. Exit 1 from the checker is a verdict and refuses the commit. Any other
 # failure lets it through with a note, as the edit-time guard does: CI checks it again.

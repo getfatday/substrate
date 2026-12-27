@@ -30,10 +30,9 @@ Under HOST it writes:
                             `.githooks`: the host's pre-commit gains one line, right after its
                             shebang, that runs Substrate's, and keeps every line the host wrote.
                             A hook that runs Substrate's already is left alone (githooks.merged())
-    .claude/settings.json   Substrate's own hooks (OWN_HOOKS: the guard before each file edit, the
-                            advisory lint after it, and the pre-commit hook's activation at each
-                            session start), and ROOT's plugin
-                            hooks that run a materialized file, all with project paths
+    .claude/settings.json   Substrate's own hooks (OWN_HOOKS: the guard before each file edit), and
+                            ROOT's plugin hooks that run a materialized file, all with project
+                            paths
     .substrate/library/workflow.claude-code/
                             the workflow library rendered for Claude Code (rendered.py,
                             LIBRARY_TARGET) as a host holds it, the adapter's `materialized` tier,
@@ -142,17 +141,16 @@ HOST_SKILLS = {
 # Substrate's own entries in a host's settings. The guard's `|| exit 1` makes every failure to run
 # a non-blocking error: Python exits 2 when it cannot open the checker, and a hook's exit 2 refuses.
 GUARD = 'python3 "$CLAUDE_PROJECT_DIR/.substrate/substrate" guard || exit 1'
-ACTIVATE = 'python3 "$CLAUDE_PROJECT_DIR/.substrate/substrate" activate'
-# The lint hook only advises, so no failure of its own, Python's exit 2 included, may read as more.
-LINT = 'python3 "$CLAUDE_PROJECT_DIR/.substrate/substrate" lint || exit 0'
 OWN_HOOKS = {
     "PreToolUse": [{"matcher": "Edit|Write|MultiEdit", "hooks": [{"type": "command", "command": GUARD}]}],
-    "PostToolUse": [{"matcher": "Edit|Write|MultiEdit", "hooks": [{"type": "command", "command": LINT}]}],
-    "SessionStart": [{"hooks": [{"type": "command", "command": ACTIVATE}]}],
 }
 # Every command a Substrate version has written into a host's settings. A hook that runs one is
 # Substrate's, so a later run may replace it. A command a version stops writing stays listed here.
-OWN_COMMANDS = frozenset({GUARD, LINT, ACTIVATE})
+RETIRED = (  # the reminders decision D156 removed: advice after each edit, and a question at each session start
+    'python3 "$CLAUDE_PROJECT_DIR/.substrate/substrate" lint || exit 0',
+    'python3 "$CLAUDE_PROJECT_DIR/.substrate/substrate" activate',
+)
+OWN_COMMANDS = frozenset({GUARD, *RETIRED})
 # Where the host holds each of HOST_SKILLS, when its manifest names no host.
 HOSTED = frozenset(f"{SKILLS_HOME}/{PurePosixPath(origin).parent.name}/{BUNDLE}" for origin in HOST_SKILLS)
 # The one of HOST_SKILLS that takes the host's name, its manifest's `name`, so `/vault` routes as `/operate` does.
@@ -1146,6 +1144,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"materialize: dry run, nothing written: {count[Action.WRITE]} to write, {rest}")
     else:
         print(f"materialize: {'nothing written' if result.conflicts else f'{count[Action.WRITE]} written'}, {rest}")
+        if off := githooks.inactive(args.host):
+            print(off)
     return 1 if result.conflicts else 0
 
 if __name__ == "__main__":

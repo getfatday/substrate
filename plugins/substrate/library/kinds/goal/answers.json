@@ -1,0 +1,23 @@
+{
+  "name": "goal",
+  "description": "What an owner asked for as a bill of materials: each part, what it needs first, where it lands, and the proof that it got there.",
+  "purpose": "A goal lists every part its owner asked for, numbered, and a number is never used again. `Needs` holds what comes first: the numbers of other parts, a link to a step or file, or `answer: <question>` for a person. Words may change freely. `check` reports a part that went missing since the last commit, one that needs a number no part has, parts that need each other, and a goal marked delivered while a part has no link that proves it landed. A part the owner drops keeps its row, with `dropped: \"<their words>\"` in `Proof`.",
+  "writer": "skills/workflow/playbooks/multi-phase-plan.md",
+  "template": "skills/workflow/templates/goal.md",
+  "files": ["docs/goals/*.md"],
+  "naming": "`docs/goals/<slug>.md` by default, or wherever the repository keeps its goals",
+  "fields": [
+    {"name": "status", "type": "enum", "required": true, "values": ["open", "delivered"], "about": "Whether every part has landed."}
+  ],
+  "sections": [
+    {"heading": "Parts", "required": true, "about": "A table, a row for each part: `#`, `Part`, `Needs`, `Lands at` and `Proof`."}
+  ],
+  "rules": ["goal-delivered"],
+  "lifecycle": {
+    "start": ["open"],
+    "moves": [
+      {"from": "open", "to": "delivered", "when": "Every part has a link in `Proof` to where it landed, or the owner's words that dropped it."},
+      {"from": "delivered", "to": "open", "when": "The owner asked for another part."}
+    ]
+  }
+}

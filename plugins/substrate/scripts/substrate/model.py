@@ -50,8 +50,8 @@ BUILTIN_COMMANDS = frozenset({
 })
 # Every kind Substrate ships, library/kinds/<name>.md: the names a host's own kind may take only by
 # extending (D122). tests/unit/test_library_kinds.py holds the list to the folder.
-LIBRARY_KINDS = frozenset({"adapter", "agent", "attempt-log", "command", "decision-log", "eval-result", "kind", "overlay", "plan", "playbook", "pr-description", "principle", "procedure", "resume-note", "skill"})
-WORKFLOW_KINDS = ("plan", "resume-note", "decision-log", "attempt-log", "eval-result", "pr-description")
+LIBRARY_KINDS = frozenset({"adapter", "agent", "attempt-log", "command", "decision-log", "eval-result", "goal", "kind", "overlay", "plan", "playbook", "pr-description", "principle", "procedure", "resume-note", "skill"})
+WORKFLOW_KINDS = ("goal", "plan", "resume-note", "decision-log", "attempt-log", "eval-result", "pr-description")
 
 
 class FieldType(enum.Enum):

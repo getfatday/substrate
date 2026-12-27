@@ -107,6 +107,13 @@ Write short declarative sentences with no long dash and no colon as a connector.
 
 ## Playbooks
 
-Match the task to a playbook and open its steps at `playbooks/<title>.md`, with the title in kebab case. Copy its steps into a todo list first, one `TaskCreate` task per step, and mark each with `TaskUpdate` as it starts and ends. When the session has no `TaskCreate`, keep the list in your reply and update it at each step. A task only tracks its step, so a line the step says to write, such as a throughput checkpoint line or a `Skipped in Claude Code:` line, still goes in your reply. Large, cross-cutting, or unattended work, or a task no playbook fits, routes to the **figure-it-out** skill.
+Decide the route before you match a playbook. The first line that fits wins.
+
+- Asked to run a plan whose `status` is `approved` or `in-progress` → run it, with the playbook that fits the request, such as Autopilot-full. Multi-phase plan writes plans and runs none.
+- Asked to run a plan that is a `draft` or has no `status`, such as a parts list → **Multi-phase plan**, which splits it and stops for the operator's go.
+- Asked to build large or cross-cutting work that has no plan file, a plan written out in the request included → the **figure-it-out** skill.
+- Anything else → match the task to a playbook. A task no playbook fits routes to the **figure-it-out** skill.
+
+Open a playbook's steps at `playbooks/<title>.md`, with the title in kebab case. Copy its steps into a todo list first, one `TaskCreate` task per step, and mark each with `TaskUpdate` as it starts and ends. When the session has no `TaskCreate`, keep the list in your reply and update it at each step. A task only tracks its step, so a line the step says to write, such as a throughput checkpoint line or a `Skipped in Claude Code:` line, still goes in your reply.
 
 Investigation, Bug fix, Perf issue, Hillclimb, Runtime forensics, Trace forensics, Feature, Refactoring, Prototype, Visual parity, Authoring a skill, Eval, Babysit, Shipping, Autonomous run, Autopilot-full, Autopilot-stack, Session pickup, Pause safely, Multi-phase plan, Migrating a repository with its own types, Worktree cleanup, Opening a PR.

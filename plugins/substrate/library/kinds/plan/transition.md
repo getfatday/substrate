@@ -14,7 +14,7 @@ stateDiagram-v2
 
 | from | to | when |
 |---|---|---|
-| draft | approved | The operator gave the go: set approved-by and approved-on. |
+| draft | approved | Each PR does one thing, is useful by itself, and has one check that can pass or fail. Where one does not, split it, leave the status at draft, and ask for the go on the split plan. Else, on the operator's go, set approved-by to their name and approved-on to its date. |
 | approved | in-progress | The first PR started. |
 | in-progress | done | Every box of every PR is checked. |
 
@@ -23,4 +23,4 @@ stateDiagram-v2
 1. Read the file's `status`.
 2. Find the row from it to the status you want. If there is none, change nothing, and tell the user which moves the current status allows.
 3. Change only the `status:` line, and what the row's `when` asks for.
-4. Run `python3 .substrate/substrate check --as plan <file>`. It checks the file as it stands and has no history to compare, so make only a move a row above allows.
+4. Run `python3 .substrate/substrate check --as plan <file>`. `status-transition` compares the file with the last commit, and refuses a status that no chain of rows reaches.
