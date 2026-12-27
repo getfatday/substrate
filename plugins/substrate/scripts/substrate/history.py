@@ -40,6 +40,17 @@ def readable(root: Path, rev: str) -> str:
     return prefix
 
 
+def commit(root: Path, rev: str) -> str:
+    """The id of the commit rev names. Raises NoBase when git cannot read it."""
+    return _git(root, "rev-parse", "--verify", f"{rev}^{{commit}}").decode().strip()
+
+
+def boundary(root: Path) -> frozenset[str]:
+    """The commits a shallow clone ends at, which git reads as if each had written every file it holds."""
+    file = root / _git(root, "rev-parse", "--git-path", "shallow").decode().strip()
+    return frozenset(file.read_text(encoding="utf-8").split()) if file.is_file() else frozenset()
+
+
 def renames(root: Path, rev: str) -> dict[str, str]:
     """New path -> old path for each file git sees renamed between rev and the working tree."""
     out = _git(root, "diff", "--no-ext-diff", "--name-status", "-M", "-z", "--relative", rev, "--").decode()

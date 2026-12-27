@@ -1,0 +1,26 @@
+{
+  "name": "hypothesis",
+  "description": "A claim nobody has proven yet, the test that could show it wrong, and the evidence so far.",
+  "purpose": "A hypothesis states one claim, and the results that would support it or refute it, written before anyone looks for them. It stays `open` until the evidence settles it. `check` reports one marked `supported` or `refuted` whose `Evidence` section links nothing. It cannot tell whether the evidence is any good: a reader judges that.",
+  "files": ["docs/hypotheses/*.md"],
+  "triggers": ["hypothesis"],
+  "naming": "`docs/hypotheses/<slug>.md` by default, or wherever the repository keeps its hypotheses",
+  "fields": [
+    {"name": "status", "type": "enum", "required": true, "values": ["open", "supported", "refuted"], "about": "What the evidence says so far."}
+  ],
+  "sections": [
+    {"heading": "Claim", "required": true, "about": "What you think is true, in words that could turn out wrong."},
+    {"heading": "Test", "required": true, "about": "What you will look at, the result that would support the claim, and the result that would refute it."},
+    {"heading": "Evidence", "about": "What was seen, for the claim and against it, each with a link to where anyone can look."}
+  ],
+  "rules": ["evidence-linked"],
+  "lifecycle": {
+    "start": ["open"],
+    "moves": [
+      {"from": "open", "to": "supported", "when": "The test gave the result that supports the claim, and `Evidence` links it."},
+      {"from": "open", "to": "refuted", "when": "The test gave the result that refutes the claim, and `Evidence` links it."},
+      {"from": "supported", "to": "open", "when": "New evidence puts the result in doubt, or the claim changed."},
+      {"from": "refuted", "to": "open", "when": "New evidence puts the result in doubt, or the claim changed."}
+    ]
+  }
+}

@@ -50,8 +50,8 @@ BUILTIN_COMMANDS = frozenset({
 })
 # Every kind Substrate ships, library/kinds/<name>.md: the names a host's own kind may take only by
 # extending (D122). tests/unit/test_library_kinds.py holds the list to the folder.
-LIBRARY_KINDS = frozenset({"adapter", "agent", "attempt-log", "command", "decision-log", "eval-result", "goal", "kind", "overlay", "plan", "playbook", "pr-description", "principle", "procedure", "resume-note", "skill"})
-WORKFLOW_KINDS = ("goal", "plan", "resume-note", "decision-log", "attempt-log", "eval-result", "pr-description")
+LIBRARY_KINDS = frozenset({"adapter", "agent", "agent-record", "attempt-log", "command", "decision-log", "eval-result", "feature-map", "goal", "hypothesis", "kind", "overlay", "plan", "playbook", "pr-description", "principle", "procedure", "resume-note", "skill", "work-model"})
+WORKFLOW_KINDS = ("goal", "hypothesis", "plan", "resume-note", "decision-log", "attempt-log", "agent-record", "eval-result", "pr-description", "feature-map")
 
 
 class FieldType(enum.Enum):
@@ -142,6 +142,8 @@ RESERVED = {
     "superseded-by": "link",  # the file that replaces this one
     "supersedes-propagated": "bool",  # the back-link to the replaced file is written
     "contradiction-with": "links",  # files that state the opposite, one link or a list
+    "depends-on": "links",  # files this one is written from: `check` notes a change to one (behind.py)
+    "checked-at": "string",  # the commit those files were at when this one was last found to still hold
 }
 # The operations define writes for every kind, and the one it adds for a kind with a lifecycle.
 OPERATIONS = ("create", "edit")
@@ -577,7 +579,7 @@ class Manifest:
     kinds: dict[str, Path]  # registry: kind name -> definition file
     budget: int | None = None  # most always-on tokens the host's model-visible instances may cost
     targets: tuple[Path, ...] = ()  # adapter files: the harnesses every playbook must render for
-    name: str = ""  # the host's name; its router skill takes it, such as /vault (materialize.py). Empty: operate
+    name: str = ""  # the host's name; its router skill takes it, such as /vault (materialize.py). Empty: workflow
     caps: Caps = Caps()
 
 

@@ -109,7 +109,7 @@ Write short declarative sentences with no long dash and no colon as a connector.
 
 Decide the route before you match a playbook. The first line that fits wins.
 
-- Asked to run a plan whose `status` is `approved` or `in-progress` → run it, with the playbook that fits the request, such as Autopilot-full. Multi-phase plan writes plans and runs none.
+- Asked to run a plan whose `status` is `approved` or `in-progress` → run it, with the playbook that fits the request, such as Autopilot-full. When another session started it, follow Session pickup first. Multi-phase plan writes plans and runs none.
 - Asked to run a plan that is a `draft` or has no `status`, such as a parts list → **Multi-phase plan**, which splits it and stops for the operator's go.
 - Asked to build large or cross-cutting work that has no plan file, a plan written out in the request included → the **figure-it-out** skill.
 - Anything else → match the task to a playbook. A task no playbook fits routes to the **figure-it-out** skill.

@@ -1,6 +1,6 @@
 """Run the dispatcher from this plugin: `python3 dispatch.py emit|subscriptions|replay|derived ARGS`.
 
-The dispatch skill calls this file by path, so it works from any folder with nothing installed.
+The events skill calls this file by path, so it works from any folder with nothing installed.
 """
 import sys
 from pathlib import Path

@@ -2,7 +2,7 @@ Follow `.substrate/library/workflow.claude-code/skills/workflow/playbooks/eval.m
 
 # Create a eval result
 
-An eval's preregistration, frozen before the first run: the variants, tasks, cells, checks, exclusion rule and promote threshold.
+An eval's preregistration, frozen before the first run: the variants, tasks, cells, checks, exclusion rule and promote threshold. Its result is added after the runs.
 
 1. Name the file: `docs/evals/<slug>.md` by default, a folder no candidate's working folder holds, or the operator's own folder outside the repository. A host binds `docs/evals/*.md` to it by default, so `check`, the guard and lint see it there; elsewhere the last step checks it by name.
 2. Write it from this template. Replace every `<...>` and keep the quotes around it. Add an optional field only when you have its value.
@@ -14,7 +14,7 @@ An eval's preregistration, frozen before the first run: the variants, tasks, cel
 
    # Preregistration: <the variant under test>
 
-   <Frozen before the first run. Log a later deviation as a new dated section at the end, and never edit the sections below.>
+   <Frozen before the first run. After it, add only `## Result` and a dated section at the end for each deviation, and never edit the other sections.>
 
    Plan: [<the plan's title>](https://github.com/<owner>/<repo>/blob/<default branch>/<the plan's path>) <Drop this line when no plan holds the eval.>
 
@@ -45,6 +45,10 @@ An eval's preregistration, frozen before the first run: the variants, tasks, cel
    ## Promote threshold
 
    <The result that promotes, trims or rejects the variant, and the gap inside noise that reads as inconclusive.>
+
+   ## Result
+
+   <Leave this section out until the runs are graded. Then give the date, each arm's totals over all assigned runs, what the checks and the judge said, and the recommendation: promote, trim, reject or inconclusive.>
    ```
 
 3. If the file's folder holds an `index.md`, add `- [<title>](<file name>)` for it under `## Contents` in its folder's `index.md`.
@@ -67,3 +71,4 @@ An eval's preregistration, frozen before the first run: the variants, tasks, cel
 | Rubric | no | The criteria a judge scores, only for subjective dimensions. |
 | Exclusion rule | yes | Which runs are dropped and why. |
 | Promote threshold | yes | The result that promotes, trims or rejects the variant. |
+| Result | no | Added after the runs: the date, each arm's totals over all assigned runs, what the checks and the judge said, and the recommendation. Left out until then. |

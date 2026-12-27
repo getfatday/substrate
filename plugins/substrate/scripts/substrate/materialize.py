@@ -41,10 +41,14 @@ Under HOST it writes:
     .claude/agents/<name>.md
                             each agent of that folder, stamped, so the host's sessions spawn every
                             agent the folder names without the plugin
-    .claude/skills/operate/ Substrate's router as the host holds it, which reads the host's copy of
-                            the library and nothing of the plugin's (HOST_SKILLS), so the host has
-                            `/operate` without the plugin. When the manifest names the host, with
+    .claude/skills/workflow/
+                            the host's router (ROUTER), so the host has `/workflow` without the
+                            plugin. It holds no routing rules: it points at the workflow skill in
+                            the host's copy of the library. When the manifest names the host, with
                             `name: vault`, the router takes that name: .claude/skills/vault/ and `/vault`
+    .substrate/library/workflow.codex/, .agents/skills/workflow/
+                            the same library and router for Codex, when the manifest targets it, or
+                            `--targets codex` names it for one run (LIBRARY_TARGETS)
     .claude/skills/<name>/  each BUNDLE, a skill folder in ROOT: SKILL.md, scripts/, references/ and evals/.
                             A file named test_* is the bundle's own test and stays with the plugin.
                             `--all` adds every template ROOT offers, each templates/<name>/ that
@@ -62,7 +66,7 @@ Under HOST it writes:
                             refuses a push that adds a workflow from a token without workflow
                             permission, so a host asks for it
 
-`--no-library` leaves out the library, its agents and operate, 187 files and 3.9 MB, for a host
+`--no-library` leaves out the library, its agents and the router, 187 files and 3.9 MB, for a host
 that does not route through the library. The rest is the checker and its wiring, which every
 other piece relies on, so it has no switch.
 
@@ -77,9 +81,9 @@ A re-run with the same sources changes nothing. A host file that differs from wh
 write is a conflict: the run writes nothing and exits 1. A conflict on a file an earlier version
 of Substrate wrote names `upgrade`, which migrates the host and keeps what the owner edited. It
 exits 2 when it cannot plan, and when the model would list a skill twice, from the plugin and from
-the host (single tier). The agents and the router that come with the library are only one warning
-(listed_twice): the plugin scopes its copies to its own name, so the two never collide, and a
-session lists both only when it loads the plugin as well.
+the host (single tier). The agents that come with the library are only one warning (listed_twice):
+the plugin scopes its copies to its own name, so the two never collide, and a session lists both
+only when it loads the plugin as well.
 """
 from __future__ import annotations
 
@@ -92,7 +96,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
@@ -126,18 +130,18 @@ CI = (".github/workflows", "substrate-check.yml")
 # The workflow library and its manifest, whose targets name the adapters it must render for.
 LIBRARY = (SUBSTRATE / "library" / "workflow", SUBSTRATE / "library" / "workflow.manifest.md")
 LIBRARY_HOME = ".substrate/library"
-# The one target whose render the plugin ships and a host takes: Claude Code's, which `operate`
-# reads. Another target, such as Cursor, is checked and rendered, and nothing here reads its render.
+# The target whose render the plugin ships and every host takes: Claude Code's.
 LIBRARY_TARGET = "claude-code"
-# Substrate's own skills a host takes with the library, each with the sentences of the plugin's
-# copy that say where the plugin keeps the library, and what the host's copy says in their place.
-HOST_SKILLS = {
-    "skills/operate/SKILL.md": (
-        "A repository that materialized the library holds its own copy, `.substrate/library/workflow.claude-code/` at the repository's root, and that copy wins. "
-        "Otherwise the library is `../../library/workflow.claude-code/` from this skill's folder.",
-        "It lives in `.substrate/library/workflow.claude-code/` at the repository's root.",
-    ),
-}
+# The targets a host can take a render of. Each but Claude Code's comes when the host's manifest
+# targets it. Cursor's is checked and rendered, and no host takes it (decision D148).
+LIBRARY_TARGETS = (LIBRARY_TARGET, "codex")
+# What a host's library folder for each target is stamped with, a stamp upgrade may remove by.
+LIBRARY_SOURCES = frozenset(f"library/workflow.{t}/{rendered.ROUTES}" for t in LIBRARY_TARGETS)
+# The host's router, which comes with the library. It takes the host's name, its manifest's `name`,
+# so `/vault` routes as `/workflow` does.
+ROUTER = "scripts/substrate/templates/workflow/SKILL.md"
+# Every source a Substrate version has stamped a host's router with. Version 0.8.0 and earlier wrote `/operate`.
+ROUTERS = frozenset({ROUTER, "skills/operate/SKILL.md"})
 # Substrate's own entries in a host's settings. The guard's `|| exit 1` makes every failure to run
 # a non-blocking error: Python exits 2 when it cannot open the checker, and a hook's exit 2 refuses.
 GUARD = 'python3 "$CLAUDE_PROJECT_DIR/.substrate/substrate" guard || exit 1'
@@ -151,10 +155,6 @@ RETIRED = (  # the reminders decision D156 removed: advice after each edit, and 
     'python3 "$CLAUDE_PROJECT_DIR/.substrate/substrate" activate',
 )
 OWN_COMMANDS = frozenset({GUARD, *RETIRED})
-# Where the host holds each of HOST_SKILLS, when its manifest names no host.
-HOSTED = frozenset(f"{SKILLS_HOME}/{PurePosixPath(origin).parent.name}/{BUNDLE}" for origin in HOST_SKILLS)
-# The one of HOST_SKILLS that takes the host's name, its manifest's `name`, so `/vault` routes as `/operate` does.
-ROUTER = "skills/operate/SKILL.md"
 # The collections a manifest needs for what a run writes: (glob, kind), each wanted while the
 # host holds an artifact entry the glob matches.
 STARTER = ((f"{KINDS_HOME}/*.md", "kind"), (f"{SKILLS_HOME}/*/SKILL.md", "skill"))
@@ -363,10 +363,10 @@ def _operation(substrate: Source, path: Path) -> Artifact:
 
 
 def own_kinds(host: Path, manifest: Manifest | None) -> dict[str, str]:
-    """Each workflow kind the host registers as its own (D91): a kind of that name whose file is not
+    """Each workflow kind, and `work-model`, the host registers as its own (D91): a kind of that name whose file is not
     the library's copy, as the run would write it. By name, the host path of the host's kind."""
     out = {}
-    for name in WORKFLOW_KINDS:
+    for name in (*WORKFLOW_KINDS, "work-model"):
         path = manifest.kinds.get(name) if manifest is not None else None
         ours = (host / KINDS_HOME / f"{name}.md").resolve()
         if path is None or path == ours and (not path.is_file() or _from_library(path, name)):
@@ -393,25 +393,28 @@ def keep_own(b: Build, own: Mapping[str, str]) -> Build:
 
 
 def clashes(own: Mapping[str, str]) -> list[str]:
-    """One warning per workflow kind the host keeps as its own (D91)."""
+    """One warning per workflow kind the host keeps as its own (D91). A `work-model` of its own gets none:
+    `check --as` reads a file against the host's kind, and no playbook writes one."""
     return [
         f"the host registers its own kind `{n}`, {path}, so the library's is not registered: `check --as {n}` notes each file and checks nothing, and the playbook that writes one goes on without the check"
-        for n, path in sorted(own.items())
+        for n, path in sorted(own.items()) if n in WORKFLOW_KINDS
     ]
 
 
-ADAPTER_COLUMNS = {"Capabilities": ("capability", "has", "skip"), "Names": ("library", "harness", "in", "tier")}
+# What a host's check reads of an adapter. The Names stay with the plugin, whose copy a run renders the library from: a
+# host holds no library they could map, so `name-unmatched` would report every row of a target.
+ADAPTER_COLUMNS = {"Capabilities": ("capability", "has", "skip")}
 
 
 def _adapter(substrate: Source, path: Path) -> Artifact:
-    """A harness adapter as a host holds it: its frontmatter, and the columns of its tables that
-    `check` and the render read. Its prose and its evidence columns stay with the plugin: they cite
-    the harness's docs and Substrate's research, which a host does not hold."""
+    """A harness adapter as a host holds it: its frontmatter, and the columns of its capabilities that
+    `check` reads. Its prose, its names and its evidence stay with the plugin: they cite the
+    harness's docs and Substrate's research, which a host does not hold."""
     text = _text(path)
     doc = parse.parse_document(text)
     front = text.split("\n---\n", 1)[0] + "\n---\n"
     harness = (doc.frontmatter or {}).get("harness") or path.stem
-    blocks = [front, f"# {harness}", f"The capabilities {harness} has, the skip line for each it lacks, and its name for each library name, as Substrate's adapter gives them. A manifest that names this file in `targets` gets each kind's skill in the folder `skills` names."]
+    blocks = [front, f"# {harness}", f"The capabilities {harness} has, and the skip line for each it lacks, as Substrate's adapter gives them. A manifest that names this file in `targets` gets each kind's skill in the folder `skills` names."]
     for heading, columns in ADAPTER_COLUMNS.items():
         rows = doc.table(heading) or []
         if rows or heading == "Capabilities":
@@ -491,6 +494,13 @@ def _vendor(a: Artifact, owned: tuple[str, ...], index: dict[Path, str]) -> None
         a.files[rel] = _rewrite(text, where, name).encode()
 
 
+def _index_of(glob: str) -> str | None:
+    """The index of a default collection's folder, a path or a glob: the `README.md` beside the files
+    in a skill's own folder, as a feature map's is, and the folder index anywhere else."""
+    folder = glob.rpartition("/")[0]
+    return f"{folder}/README.md" if folder.startswith(SKILLS_HOME + "/") else folder_index(glob)
+
+
 def defaults(host: Path, have: Manifest | None, kinds: list[str]) -> tuple[list[tuple[str, str]], list[str]]:
     """The default collections of the workflow kinds in `kinds` that the host's manifest `have`
     lacks, and the folder indexes its ignore list needs for them (D151). Each kind's globs are the
@@ -502,8 +512,8 @@ def defaults(host: Path, have: Manifest | None, kinds: list[str]) -> tuple[list[
     if not globs:
         return [], []
     held = [p for p, _ in bind.walk(host, [bind.glob_regex(g) for g in (have.ignore if have else ())], (".md", ".tsv"))]
-    add = [(g, k) for g, k in globs if not any(bind.binds(bind.glob_regex(g), g, p) and p != folder_index(g) for p in held)]
-    return add, [i for g, _ in add if (i := folder_index(g)) and not (have and i in have.ignore)]
+    add = [(g, k) for g, k in globs if not any(bind.binds(bind.glob_regex(g), g, p) and not ((i := _index_of(g)) and bind.glob_regex(i).fullmatch(p)) for p in held)]
+    return add, [i for g, _ in add if (i := _index_of(g)) and not (have and i in have.ignore)]
 
 
 def _starter(substrate: Source, kinds: tuple[str, ...], collections: list[tuple[str, str]], ignore: list[str]) -> Artifact:
@@ -556,16 +566,16 @@ def manifest(host: Path, b: Build, entries: list[str], now: str, text: str | Non
     A host without one gets a starter. Otherwise the host owns it, and a run only appends: each
     STARTER collection that matches an entry the host's collections neither bind nor ignore, each
     default collection of a workflow kind the run brings (defaults()), with its folder index added
-    to `ignore`, and its kind's row when the Kinds table lacks it. No line the host wrote changes
+    to `ignore`, and its kind's row when the Kinds table lacks it. The work model gets a row alone:
+    its file names its kind, so no collection would bring one. No line the host wrote changes
     but its `ignore` list, which only grows. A manifest still
-    as Substrate wrote it is stamped again, so it stays recognizably Substrate's. A skill that comes
-    with the library (HOST_SKILLS) asks for no collection: the collection would bind nothing once
-    the host drops the library, and `check` fails a collection whose kind had files at HEAD.
+    as Substrate wrote it is stamped again, so it stays recognizably Substrate's. The router
+    asks for no collection, so a caller leaves it out of `entries`: the collection would bind nothing
+    once the host drops the library, and `check` fails a collection whose kind had files at HEAD.
     `text` is the manifest as the run will have left it, when that is not what the file holds.
     """
     shipped = [k for k in WORKFLOW_KINDS if k in b.kinds]  # the workflow kinds this run brings
-    hosted = HOSTED | {a.path for a in b.artifacts if a.origin in HOST_SKILLS}
-    entries = [e for e in entries if e not in hosted and not (e.endswith("/" + BUNDLE) and PurePosixPath(e).parent.name in {kindskill.skill(k) for k in shipped})]
+    entries = [e for e in entries if not (e.endswith("/" + BUNDLE) and PurePosixPath(e).parent.name in {kindskill.skill(k) for k in shipped})]
     wanted = [(g, k) for g, k in STARTER if any(bind.glob_regex(g).fullmatch(e) for e in entries)]
     path = host / MANIFEST
     if not path.exists():
@@ -576,7 +586,7 @@ def manifest(host: Path, b: Build, entries: list[str], now: str, text: str | Non
         return [Step(MANIFEST, Action.KEEP, note="the host's; it does not load, so no collection was added")]
     bound, ignore = defaults(host, have, shipped)
     add = [(g, k) for g, k in wanted if any(bind.glob_regex(g).fullmatch(e) and not bind.placed(have, e) for e in entries)] + bound
-    register = [k for k in shipped if k not in have.kinds]
+    register = [k for k in (*shipped, "work-model") if k in b.kinds and k not in have.kinds]
     if not (add or register):
         return [Step(MANIFEST, Action.KEEP, note="the host's")]
     text = path.read_text(encoding="utf-8") if text is None else text
@@ -747,47 +757,40 @@ def _template(substrate: Source, home: str, entry: str) -> Artifact:
     return a
 
 
-def _host_skill(substrate: Source, origin: str, owned: tuple[str, ...], index: dict[Path, str], name: str = "") -> Artifact:
-    """One of HOST_SKILLS as the host holds it: its bundle, with the host's sentences in place of the
-    plugin's. The ROUTER takes the host's `name` when it has one: its folder, its frontmatter `name`
-    and each `/operate` in its text."""
-    a = _skill(substrate, (SUBSTRATE / origin).parent, owned, index)
-    plugin, host = HOST_SKILLS[origin]
-    text = a.files[BUNDLE].decode("utf-8")
-    if text.count(plugin) != 1:
-        raise MaterializeError(f"{origin} no longer says once where the plugin keeps the library, so the host's copy cannot say where the host keeps it. Update HOST_SKILLS")
-    text = text.replace(plugin, host)
-    old = PurePosixPath(a.home).name
-    if origin == ROUTER and name and name != old:
-        if text.count(f"\nname: {old}\n") != 1:
-            raise MaterializeError(f"{origin} no longer names itself `{old}` once in its frontmatter, so the host's copy cannot take the host's name")
+def _router(substrate: Source, name: str, target: str = LIBRARY_TARGET, home: str = SKILLS_HOME) -> Artifact:
+    """The host's router for one target, in the folder its harness reads skills from. With a host's
+    `name`, its folder, its frontmatter `name` and each `/workflow` command in its text take that name."""
+    text = _text(SUBSTRATE / ROUTER).replace(f"workflow.{LIBRARY_TARGET}/", f"workflow.{target}/")
+    if target != LIBRARY_TARGET:  # a kind's own files name Claude Code's copy
+        text = text.rstrip("\n") + f" Where a file of this repository names `{LIBRARY_HOME}/workflow.{LIBRARY_TARGET}/`, read the same path under `{LIBRARY_HOME}/workflow.{target}/`.\n"
+    old = PurePosixPath(ROUTER).parent.name
+    if name:
         text = re.sub(rf"(?<![\w./-])/{old}\b", f"/{name}", text.replace(f"\nname: {old}\n", f"\nname: {name}\n", 1))
-        home = f"{SKILLS_HOME}/{name}"
-        for rel, src in a.sources.items():
-            if index.get(src) == f"{a.home}/{rel}":
-                index[src] = f"{home}/{rel}"
-        a.home = home
+    if target == "codex":  # Codex loads a skill by $name
+        text = text.replace(f"Use for /{name or old},", f"Use for ${name or old},", 1)
+    a = Artifact(substrate, ROUTER, f"{home}/{name or old}", BUNDLE, Tier.MATERIALIZED)
     a.files[BUNDLE] = text.encode()
     return a
 
 
-def _library(substrate: Source, owned: tuple[str, ...], index: dict[Path, str], name: str = "") -> list[Artifact]:
-    """The workflow library rendered for LIBRARY_TARGET as a host holds it, when its manifest targets
-    it, with what a host needs to use it without the plugin.
+def _library(substrate: Source, name: str = "", harnesses: Collection[str] = ()) -> list[Artifact]:
+    """The workflow library as a host holds it, rendered for LIBRARY_TARGET and for each other of
+    LIBRARY_TARGETS that `harnesses` names, with what a host needs to use it without the plugin.
 
     The render is the adapter's `materialized` tier, which names each agent as the host registers
     it. The folder is one artifact, whose entry is the routing table at its root, so its stamp
     covers the folder (provenance.FOLDERS). Each agent the library's manifest binds is one more, in
     AGENTS_HOME by its name, its text as the folder holds it: Claude Code registers a project's
-    agents from there only. Each of HOST_SKILLS is one more, in SKILLS_HOME, so the host has a
-    command that enters the library, by the host's `name` when it has one.
+    agents from there only. Another harness reads an agent's file in the folder. A router for each
+    target is one more, where its harness reads skills, so the host has a command that enters the
+    library, by the host's `name` when it has one.
     """
     root, manifest = LIBRARY
     report = cli.check(root, manifest)
     if report.manifest is None:
         raise MaterializeError(f"{manifest}: the workflow library's manifest does not load")
     out = []
-    for adapter in (a.at(Tier.MATERIALIZED.value) for a in rendered.adapters(report.manifest) if a.name == LIBRARY_TARGET):
+    for adapter in (a.at(Tier.MATERIALIZED.value) for a in rendered.adapters(report.manifest) if a.name == LIBRARY_TARGET or (a.name in LIBRARY_TARGETS and a.name in harnesses)):
         try:
             files = rendered.tree(root, report.manifest, report.kinds, list(report.instances), adapter)
         except RenderError as e:
@@ -798,17 +801,19 @@ def _library(substrate: Source, owned: tuple[str, ...], index: dict[Path, str], 
         a.files = {rel: data for rel, (data, _) in files.items()}
         a.executable = {rel for rel, (_, executable) in files.items() if executable}
         out.append(a)
-        for inst in report.instances:
+        out.append(_router(substrate, name, adapter.name, adapter.skills))
+        for inst in report.instances if adapter.name == LIBRARY_TARGET else ():
             kind = report.kinds.get(inst.kind)
             if kind is not None and kind.is_a("agent") and inst.path in files:
                 agent = Artifact(substrate, f"{origin}/{inst.path}", AGENTS_HOME, f"{inst.id}.md", Tier.MATERIALIZED)
                 agent.files[agent.entry] = files[inst.path][0]
                 out.append(agent)
-    return out + [_host_skill(substrate, origin, owned, index, name) for origin in HOST_SKILLS]
+    return out
 
 
-def build(plugin: Path | None = None, bundles: tuple[str, ...] = (), ci: bool = False, library: bool = True, name: str = "") -> Build:
-    """Read the sources into artifacts. `name` is the host's, which its router takes. Raises MaterializeError when it cannot."""
+def build(plugin: Path | None = None, bundles: tuple[str, ...] = (), ci: bool = False, library: bool = True, name: str = "", harnesses: Collection[str] = ()) -> Build:
+    """Read the sources into artifacts. `name` is the host's, which its router takes, and `harnesses`
+    the targets it takes the library for beside Claude Code. Raises MaterializeError when it cannot."""
     substrate = Source.at(SUBSTRATE)
     source = Source.at(plugin) if plugin is not None else substrate
     owned = tuple(parse.read_document(SUBSTRATE / "library" / "kinds" / "skill.md").frontmatter["bundle"])
@@ -833,7 +838,7 @@ def build(plugin: Path | None = None, bundles: tuple[str, ...] = (), ci: bool = 
     for a in skills:
         _vendor(a, owned, index)
     artifacts += [_template(substrate, *PRE_COMMIT)] + ([_template(substrate, *CI)] if ci else [])
-    artifacts += [_kind(substrate, p, index) for p in kind_files] + [_operation(substrate, p) for p in operation_files(kind_files)] + [_adapter(substrate, p) for p in adapter_files] + skills + (_library(substrate, owned, index, name) if library else [])
+    artifacts += [_kind(substrate, p, index) for p in kind_files] + [_operation(substrate, p) for p in operation_files(kind_files)] + [_adapter(substrate, p) for p in adapter_files] + skills + (_library(substrate, name, harnesses) if library else [])
     hooks, left_out = _hooks(source, index)
 
     homes = [f"{a.home}/{rel}" for a in artifacts for rel in a.files]
@@ -873,6 +878,16 @@ def skill_homes(manifest: Manifest | None, targets: tuple[str, ...] | None = Non
         return kindskill.homes(kindskill.targets(manifest, targets, ADAPTERS) if manifest is not None or targets is not None else ())
     except RenderError as e:
         raise MaterializeError(f"cannot render the kinds' skills: {e}") from None
+
+
+def library_targets(manifest: Manifest | None, targets: tuple[str, ...] | None = None) -> tuple[str, ...]:
+    """The harnesses beside Claude Code that the host takes the library for: each of LIBRARY_TARGETS
+    its manifest targets or, for one run, `targets` names. Raises MaterializeError when a target cannot be read."""
+    try:
+        named = [a.name for a in kindskill.targets(manifest, targets, ADAPTERS)] if manifest is not None or targets is not None else []
+    except RenderError as e:
+        raise MaterializeError(f"cannot render the workflow library: {e}") from None
+    return tuple(n for n in LIBRARY_TARGETS if n in named and n != LIBRARY_TARGET)
 
 
 def kind_skills(host: Path, substrate: Source, overlay: Mapping[str, bytes] = MappingProxyType({}), targets: tuple[str, ...] | None = None) -> list[Artifact]:
@@ -957,22 +972,16 @@ def _names(items: list[str]) -> str:
     return quoted[0] if len(quoted) == 1 else ", ".join(quoted[:-1]) + " and " + quoted[-1]
 
 
-def listed_twice(source: Source, agents: dict[str, str], skills: dict[str, tuple[str, str]]) -> list[str]:
-    """One warning that names each agent and skill the host will hold that a session which also
-    loads the plugin lists a second time, under the plugin's prefix. Empty when there is none.
+def listed_twice(source: Source, agents: dict[str, str]) -> list[str]:
+    """One warning that names each agent the host will hold that a session which also loads the
+    plugin lists a second time, under the plugin's prefix. Empty when there is none.
 
-    `agents` maps each AGENTS_HOME file to the text the host will hold, and `skills` each host
-    copy of HOST_SKILLS to (that text, its origin in the plugin). Unlike a skill copied as it is
-    (single_tier), neither is an error: Claude Code scopes the plugin's copies to the plugin's
-    name, so the names never collide, and the host's copies route and spawn through the host's
-    names. The plugin's copies cost only their listing tokens.
+    `agents` maps each AGENTS_HOME file to the text the host will hold. Unlike a skill copied as it
+    is (single_tier), this is no error: Claude Code scopes the plugin's copies to the plugin's
+    name, so the names never collide, and the host's copies spawn through the host's names. The
+    plugin's copies cost only their listing tokens.
     """
     names = sorted(n for n in (agent_name(text, path) for path, text in agents.items()) if n in source.agents)
-    for path, (text, origin) in sorted(skills.items()):
-        plugin = source.root / origin
-        loaded = PurePosixPath(origin).parent.parent.as_posix() in source.skills
-        if loaded and plugin.is_file() and listed(plugin.read_text(encoding="utf-8")) and listed(text):
-            names.append(agent_name(text, PurePosixPath(path).parent.name))
     if not names:
         return []
     return [
@@ -983,12 +992,9 @@ def listed_twice(source: Source, agents: dict[str, str], skills: dict[str, tuple
     ]
 
 
-def twice(host: Path, steps: list[Step], substrate: Source, agents: set[str], skills: dict[str, str]) -> list[str]:
-    """listed_twice() over what the host will hold at those paths once the steps have run: the
-    AGENTS_HOME files in `agents`, and the HOST_SKILLS entries in `skills`, each with its origin."""
-    held_agents = {p: text for p in agents if (text := held(host, steps, p)) is not None}
-    held_skills = {p: (text, origin) for p, origin in skills.items() if (text := held(host, steps, p)) is not None}
-    return listed_twice(substrate, held_agents, held_skills)
+def twice(host: Path, steps: list[Step], substrate: Source, agents: set[str]) -> list[str]:
+    """listed_twice() over what the host will hold at the AGENTS_HOME files in `agents` once the steps have run."""
+    return listed_twice(substrate, {p: text for p in agents if (text := held(host, steps, p)) is not None})
 
 
 def leaks(steps: list[Step]) -> None:
@@ -1002,19 +1008,20 @@ def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), 
     """What a run would do to the host. `targets` names the harnesses each kind's skill renders for
     in place of the manifest's. Raises MaterializeError when it cannot plan."""
     host = host.resolve()
-    own = own_kinds(host, host_manifest(host))
-    b = keep_own(build(plugin, bundles, ci, library, host_name(host)), own)
+    have = host_manifest(host)
+    own = own_kinds(host, have)
+    b = keep_own(build(plugin, bundles, ci, library, host_name(host), library_targets(have, targets)), own)
     now = now or utc_now()
     kinds = kind_skills(host, b.substrate, arriving(host, b, now), targets=targets)
     clash(b, kinds)
-    steps = manifest(host, b, [a.path for a in [*b.artifacts, *kinds]], now)
+    steps = manifest(host, b, [a.path for a in [*b.artifacts, *kinds] if a.origin != ROUTER], now)
     for a in [*b.artifacts, *kinds]:
         steps += render(host, a, now)
     steps += settings(host, b.hooks) + gitignore(host) + host_hook(host)
     leaks(steps)
-    skills = [a for a in b.artifacts if a.source == b.source and a.entry == BUNDLE and a.origin not in HOST_SKILLS]
+    skills = [a for a in b.artifacts if a.source == b.source and a.entry == BUNDLE and a.origin != ROUTER]
     single_tier(b.source, {a.path: (held(host, steps, a.path) or "", a.origin) for a in skills})
-    warnings = clashes(own) + twice(host, steps, b.substrate, {a.path for a in b.artifacts if a.home == AGENTS_HOME}, {a.path: a.origin for a in b.artifacts if a.origin in HOST_SKILLS})
+    warnings = clashes(own) + twice(host, steps, b.substrate, {a.path for a in b.artifacts if a.home == AGENTS_HOME})
     return Plan(tuple(sorted(steps, key=lambda s: s.path)), b.left_out, tuple(warnings))
 
 
@@ -1108,7 +1115,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--plugin", type=Path, help="the plugin the bundles and hooks come from (default: Substrate)")
     parser.add_argument("--all", action="store_true", help=f"also take every template the plugin offers, each {TEMPLATE_HOME}/<name>/ with a SKILL.md")
     parser.add_argument("--ci", action="store_true", help=f"also write {'/'.join(CI)}, a GitHub Actions job that checks each pushed commit")
-    parser.add_argument("--no-library", dest="library", action="store_false", help=f"leave out the workflow library under {LIBRARY_HOME}/, its agents and operate")
+    parser.add_argument("--no-library", dest="library", action="store_false", help=f"leave out the workflow library under {LIBRARY_HOME}/, its agents and the router")
     parser.add_argument("--targets", type=names, metavar="A,B", help="the harnesses each kind's skill renders for in this run, such as cursor,codex, in place of the manifest's `targets`; '' renders Claude Code's alone")
     parser.add_argument("--dry-run", action="store_true", help="print what the run would do and write nothing")
     parser.add_argument("--list", action="store_true", help="print the templates the plugin offers, one name a line, and exit")

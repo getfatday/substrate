@@ -1,7 +1,8 @@
 """The router's routing table: docs/plan.md, Triggers and visibility, and P9.
 
-The `operate` skill routes a task by reading this table by path. The table it reads sits at the
-root of the library rendered for its harness (rendered.py). `substrate routes` writes the table
+The table lists what the library holds. One sits at the root of the library rendered for each
+harness (rendered.py), where a host's copy also carries the library's stamp. The `workflow` skill
+routes by its own Playbooks section, not by this table. `substrate routes` writes the table
 beside a manifest instead (`x.manifest.md` gives `x.routes.md`). Neither is edited by hand, so
 `check` reports `routes-stale` or `render-stale` when the committed one is not what the library
 generates, as it does for the index.

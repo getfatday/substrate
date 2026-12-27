@@ -17,14 +17,28 @@ On claude.ai, open **Customize**, then **Plugins**. Add `getfatday/substrate` as
 
 | Command | What it does |
 |---|---|
-| `/substrate:map` | Reads your repository and proposes the kinds it finds. It writes them after you agree. |
+| `/substrate:map` | Describes the work in a repository, a folder or a prompt: who does what, who hands work to whom, and which document types are missing. Or proposes kinds for your files, and writes them after you agree. With `kinds`, lists the kinds your repository has. |
 | `/substrate:define` | Interviews you about a new kind of file, then writes its rules and a skill for it. |
-| `/substrate:list-types` | Lists the kinds your repository has. |
-| `/substrate:operate` | Picks the workflow that fits a task, then follows its steps. |
-| `/substrate:events` | Lists the changes to your typed files, read from git history. |
+| `/substrate:bring-in` | Turns files you already have, such as old notes, into files of a kind. It keeps every line of them. |
+| `/substrate:workflow` | Picks the workflow that fits a task, then follows its steps. |
+| `/substrate:events` | Lists the changes to your typed files, read from git history. Or sends an event to the kinds that subscribe to it. |
 | `/substrate:upgrade` | Updates the files Substrate wrote to the plugin's version. It keeps the copies you edited. |
 
+The first question needs no setup. In any repository, even one that has never used Substrate, ask in your own words:
+
+> What work happens in this repository, who does what, and which document types are missing?
+
+The answer comes with one new file, `work-model.md`, where each row quotes the file it came from. Nothing else in the repository changes. Delete the file if you don't want it.
+
+## Use it in Codex
+
+The workflow library also runs in Codex. In a repository Substrate has set up, add the line `targets: [adapters/codex.md]` to `.substrate/manifest.md`, between the two `---` lines at its top, run `/substrate:upgrade`, and start a task in Codex with `$workflow`. It was tried on Codex CLI 0.180.0, but no OpenAI model has run it yet.
+
+## Check a repository
+
 The files Substrate writes into your repository run without the plugin. To check a repository, run `python3 .substrate/substrate check` in it. You need Python 3.11 or later.
+
+A file can name the files it is written from, such as `depends-on: docs/goals/launch.md` in its frontmatter. When one of them changes, `check` says that the file is behind and gives the command that shows the change. Once you update the file, the files that depend on it are next. `/document-lint --behind --fix` works through them in order.
 
 ## Report a problem
 

@@ -1,13 +1,13 @@
 ---
 name: document-lint
-description: Find and fix health problems in a repository whose files Substrate types. Covers files that drift from their kind, people named in plain text instead of linked, files no index lists, broken links, stale `inferred` markers, broken supersession links and, on request, contradicting files. Use for /document-lint, a portfolio audit, lint, drift, broken links, orphaned docs, mistyped documents, inferred markers, supersession, contradictions, "check for problems" or "tidy up the docs".
+description: Find and fix health problems in a repository whose files Substrate types. Covers files that drift from their kind, people named in plain text instead of linked, files no index lists, broken links, stale `inferred` markers, broken supersession links, files behind the ones they depend on and, on request, contradicting files. Use for /document-lint, a portfolio audit, lint, drift, broken links, orphaned docs, mistyped documents, inferred markers, supersession, contradictions, "check for problems" or "tidy up the docs".
 user-invocable: true
 allowed-tools: [Read, Write, Edit, Bash, Glob, Grep, AskUserQuestion]
 ---
 
 # Document lint
 
-You find and fix seven kinds of problem in a repository whose files Substrate types. Checks 1 to 5 are structural and run by default. Check 6a, supersession, runs by default too. Check 6b, the contradiction sweep, runs only with `--semantic`.
+You find and fix eight kinds of problem in a repository whose files Substrate types. Checks 1 to 5 are structural and run by default. Checks 6a, supersession, and 7, files behind their sources, run by default too. Check 6b, the contradiction sweep, runs only with `--semantic`.
 
 This bundle ships two scripts, `scripts/supersession.py` and `scripts/contradiction-cluster.py`. Each runs Substrate's checker, `.substrate/substrate`, which materialize wrote at the repository's root, so neither needs Substrate installed. Run every command from the repository's root.
 
@@ -17,7 +17,7 @@ This bundle ships two scripts, `scripts/supersession.py` and `scripts/contradict
 2. Read `.substrate/manifest.md`. Its Collections table says which files are which kind, and its Kinds table where each kind is defined. If the file is missing, tell the user that the repository has no typed files yet, and that `/substrate:define` creates the first kind. Then stop, and write nothing.
 3. Read each kind the manifest registers: its fields, which of them are `link` or `links` and to which kind, its required sections, and its lifecycle.
 4. Find where people live: a kind whose files are people, such as `person`, and the folder its collection names, such as `People/`.
-5. Run the checker once and keep its output. Checks 1 and 4 read it.
+5. Run the checker once and keep its output. Checks 1, 4 and 7 read it.
 
 ```bash
 python3 .substrate/substrate check
@@ -25,7 +25,7 @@ python3 .substrate/substrate check
 
 ## Checks
 
-Run checks 1 to 5 and 6a, then give one report. Fix as you go, except where a check says to ask. Ask before you retype a file (1c and 1d). Checks 4 and 5 only report unless the user agrees to a change. Check 6a writes only with `--fix`.
+Run checks 1 to 5, 6a and 7, then give one report. Fix as you go, except where a check says to ask. Ask before you retype a file (1c and 1d). Checks 4 and 5 only report unless the user agrees to a change. Checks 6a and 7 write only with `--fix`.
 
 ### Check 1: drift
 
@@ -64,7 +64,7 @@ If its folder has an `index.md`, add the file to it, in that index's own format.
 
 ### Check 4: links
 
-Every field a kind declares as `link` or `links` must name an existing file of the target kind. `check` reports a value that names none as `link-unresolved`. The reserved fields every kind takes, `supersedes`, `superseded-by` and `contradiction-with`, may name any file: check 6a reads the first two.
+Every field a kind declares as `link` or `links` must name an existing file of the target kind. `check` reports a value that names none as `link-unresolved`. The reserved fields every kind takes, `supersedes`, `superseded-by`, `contradiction-with` and `depends-on`, may name any file: check 6a reads the first two, and check 7 the last.
 
 A link names an instance by its id, which is its `name` field or else its file name. A wikilink `[[path]]` from the root and a markdown link from the file's folder name a file too.
 
@@ -117,6 +117,20 @@ Then:
 
 Never resolve a contradiction yourself. Report how many files gained a `contradiction-with`, and suggest `/document-verify-inferred`. Run `--dry-run` before any live sweep, and if it reports more than 20 clusters, suggest narrowing it with `--type` or `--min-shared 4` first.
 
+### Check 7: files behind their sources
+
+A file names the files it is written from in `depends-on`, one link or a list. `check` prints a note for each file that is `behind` one of them: that file changed, in whatever session, and this one has not changed since. A file that `depends on` one that is behind waits for it.
+
+Without `--fix`, the notes go into the report and nothing is written. With `--fix` (`/document-lint --behind --fix`):
+
+1. Take a file whose note says `behind`, never one that waits.
+2. Read what changed, with the `git diff` command the note gives, then the whole file that is behind.
+3. If the change makes something in the file wrong or incomplete, correct that and nothing else. If the right text is a choice the source does not settle, ask the user. If the file still holds as it is, set `checked-at` as the note says.
+4. Commit that file, when the user lets you commit. Then run `check` again, since the files that waited for it may now be behind.
+5. Stop when no note says `behind`, and report each file you changed and each that still held.
+
+Add `depends-on` to a file only when the user says what it is written from.
+
 ## Report
 
 After the checks and the fixes, report in this shape, leaving out a table with no rows:
@@ -151,13 +165,16 @@ After the checks and the fixes, report in this shape, leaving out a table with n
 ### Supersession
 | File | Violation | Detail | What to do |
 
+### Behind their sources
+| File | Depends on | What changed there | What to do |
+
 ### Contradictions (with --semantic)
 | Cluster | Files | Pairs flagged | Estimated tokens |
 ```
 
 ## Scope
 
-By default, lint the whole repository with checks 1 to 5 and 6a. A path, such as `/document-lint notes/`, keeps every check to that folder, and the scripts' findings to the files under it. A flag runs one check:
+By default, lint the whole repository with checks 1 to 5, 6a and 7. A path, such as `/document-lint notes/`, keeps every check to that folder, and the scripts' findings to the files under it. A flag runs one check:
 
 - `--drift`: check 1
 - `--people`: check 2
@@ -165,6 +182,7 @@ By default, lint the whole repository with checks 1 to 5 and 6a. A path, such as
 - `--wikilinks`: check 4
 - `--inferred`: check 5
 - `--supersession`: check 6a, with `--fix` to write the missing halves
+- `--behind`: check 7, with `--fix` to bring each file up to date
 - `--semantic`: check 6b, with `--dry-run` to count clusters and tokens and judge nothing
 
 `--type <kind>` keeps any of them to one kind, and passes through to both scripts.

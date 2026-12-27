@@ -1,7 +1,7 @@
 {
   "name": "eval-result",
-  "description": "An eval's preregistration, frozen before the first run: the variants, tasks, cells, checks, exclusion rule and promote threshold.",
-  "purpose": "The Eval playbook's step 1 writes it from `skills/workflow/templates/eval-result.md`, in a folder no candidate sees. Its only rule is `section-required` (D95): written from the template, it catches a preregistration that drops a part. It has no lifecycle and no freeze rule (D94); the template's first line asks for a deviation as a new dated section at the end. The template's `type: eval-result` line names the kind wherever the file sits. A preregistration a plan holds names it on a `Plan:` line. A link names its file by its GitHub URL, which a PR body posted to the forge needs, or by its path, and `check` reports one whose file was moved, renamed or deleted (D152).",
+  "description": "An eval's preregistration, frozen before the first run: the variants, tasks, cells, checks, exclusion rule and promote threshold. Its result is added after the runs.",
+  "purpose": "The Eval playbook's step 1 writes it from `skills/workflow/templates/eval-result.md`, in a folder no candidate sees. Its only rule is `section-required` (D95): written from the template, it catches a preregistration that drops a part. It has no lifecycle and no freeze rule (D94); the template's first line asks for a deviation as a new dated section at the end. The playbook's step 8 adds the optional `Result` section after the runs (D167), so a file without one is an eval with no result yet. The template's `type: eval-result` line names the kind wherever the file sits. A preregistration a plan holds names it on a `Plan:` line. A link names its file by its GitHub URL, which a PR body posted to the forge needs, or by its path, and `check` reports one whose file was moved, renamed or deleted (D152).",
   "writer": "skills/workflow/playbooks/eval.md",
   "template": "skills/workflow/templates/eval-result.md",
   "files": ["docs/evals/*.md"],
@@ -16,6 +16,7 @@
     {"heading": "Deterministic checks", "required": true, "about": "Each behavioral check, how it runs, and what passes."},
     {"heading": "Rubric", "about": "The criteria a judge scores, only for subjective dimensions."},
     {"heading": "Exclusion rule", "required": true, "about": "Which runs are dropped and why."},
-    {"heading": "Promote threshold", "required": true, "about": "The result that promotes, trims or rejects the variant."}
+    {"heading": "Promote threshold", "required": true, "about": "The result that promotes, trims or rejects the variant."},
+    {"heading": "Result", "about": "Added after the runs: the date, each arm's totals over all assigned runs, what the checks and the judge said, and the recommendation. Left out until then."}
   ]
 }

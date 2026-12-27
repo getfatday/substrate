@@ -1,0 +1,16 @@
+{
+  "name": "agent-record",
+  "description": "The agents a run started, one row each time an agent's state changes: its id, its task, its state and how long to wait before it counts as stuck.",
+  "purpose": "Autopilot keeps the record in the root agent's store, beside its decision log, and whoever starts an agent adds its row. A parent can die, so the root reads the file to find each agent, and the hourly audit counts one as stuck when it shows nothing new past its `stuck-after`. Several agents write to one file, so a change of state is a new row and the last row for an id is the current one. A row that `check` refuses is corrected in place. No rule checks that order, or that every agent has a row. It stays out of git by default, and `check` reads the working tree, so a gitignored record is checked too.",
+  "format": "tsv",
+  "writer": "skills/workflow/playbooks/autopilot-full.md",
+  "files": ["**/agents.tsv"],
+  "naming": "`agents.tsv` in the root agent's store, beside its decision log, kept out of git",
+  "triggers": ["agents.tsv"],
+  "fields": [
+    {"name": "id", "type": "string", "required": true, "about": "The agent's id, the one a message or a stop takes."},
+    {"name": "task", "type": "string", "required": true, "about": "What the agent was started to do, one line, with its PR or branch."},
+    {"name": "state", "type": "enum", "required": true, "values": ["running", "waiting", "done", "replaced", "stopped"], "about": "Running, waiting on the root or the operator, done, replaced after it got stuck, or stopped by the operator. The word alone: a note goes in `task`."},
+    {"name": "stuck-after", "type": "string", "required": true, "pattern": "[1-9][0-9]*[mh]", "about": "How long it may show nothing new before it counts as stuck, in minutes or hours, such as `30m`. Take it from past runs of its kind, or guess. An agent that is done or stopped keeps its last one."}
+  ]
+}

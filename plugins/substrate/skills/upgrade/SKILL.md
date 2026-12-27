@@ -9,7 +9,7 @@ allowed-tools: [Read, Bash, Glob, Grep, AskUserQuestion]
 
 You bring what a repository took from Substrate, or from another plugin, up to the versions the plugin holds now. The run is read-mostly. It acts only after the user sees a plan, and it changes a hand-edited file only after a per-file answer with the diff shown.
 
-The mechanics live in Substrate's upgrade command, which `scripts/run.py` in this skill's folder runs with nothing installed. It reads every stamped artifact in the repository, judges each against its source, and plans every change before it writes one. A second run changes nothing. You run the judgment loop: present the plan, ask, apply, and report.
+`scripts/run.py` in this skill's folder does the mechanics, with nothing installed. It reads every stamped artifact in the repository, judges each against its source, and plans every change before it writes one. A second run changes nothing. You present the plan, ask, apply, and report.
 
 ## Setup
 
@@ -53,12 +53,12 @@ The mechanics live in Substrate's upgrade command, which `scripts/run.py` in thi
 
 5. **Apply.** On yes, run the same command without `--dry-run`, with each `available` template's path added after `<root>`, as `upgrade <root> templates/document-lint`. It migrates the repository's own files first, then writes each new and stale artifact, all at once or not at all. A conflict, a host file in the way of a new artifact, writes nothing: show the line and ask the user how to clear it.
 
-6. **Hand-edited.** For each `hand-edited` artifact, show its unified diff from the scan, then ask with AskUserQuestion and three options:
-	- **Overwrite**: take the plugin's version, losing the local edits the diff shows. Run `upgrade <root> --overwrite <path>`.
+6. **Hand-edited.** For each `hand-edited` artifact, show its unified diff from the scan, then ask with AskUserQuestion, or in plain text when the session has none: "`<path>` was edited here. Overwrite, Detach or Skip?" The three options:
+	- **Overwrite**: take the plugin's version and lose the edits the diff shows. Run `upgrade <root> --overwrite <path>`.
 	- **Detach**: keep the local version and stop upgrading it. Run `upgrade <root> --detach <path>`.
 	- **Skip**: leave it for now. The next upgrade asks again.
 
-7. **Orphans.** An `orphan`'s source, or its kind, is gone, so the run keeps it and never deletes it unasked. For each one, give its line from the scan, then ask with AskUserQuestion, or in plain text when the session has none: "`<path>` is an orphan. Detach, Delete or Skip?" The three options:
+7. **Orphans.** An `orphan`'s source, or its kind, is gone, so the run keeps it and never deletes it unasked. For each one, give its line from the scan, then ask the same way: "`<path>` is an orphan. Detach, Delete or Skip?" The three options:
 	- **Detach**: keep it as the repository's own and stop upgrading it. Run `upgrade <root> --detach <path>`.
 	- **Delete**: remove it. Run `git -C <root> rm -r -q <path>`, or `rm -r <root>/<path>` when git does not track it.
 	- **Skip**: leave it for now. The next upgrade asks again.
@@ -67,23 +67,10 @@ The mechanics live in Substrate's upgrade command, which `scripts/run.py` in thi
 
 9. **Re-scan.** Run the dry run again and report the final state: the count of each state before and after, the files changed, and anything deferred, such as a skipped hand-edit, an orphan or an untracked file.
 
-## States
-
-- `available`: the plugin offers a template the repository has not taken. Named in the apply run, it is installed.
-- `new`: the plugin has an artifact the repository lacks. The run installs it.
-- `current`: the repository holds what the plugin writes. Nothing to do.
-- `stale`: an older version, or a kind's skill whose kind changed. The run regenerates it.
-- `hand-edited`: the files no longer match their stamp. Confirm per file.
-- `orphan`: its source or its kind is gone. Kept until the user answers Detach, Delete or Skip.
-- `ahead`: newer than the installed plugin. Kept, never downgraded.
-- `detached`: the repository owns it. Skipped for good.
-- `removed`: an agent or the router that came with the workflow library, once the repository dropped the library. The run deletes it.
-- `untracked`, `malformed`, `other`: reported, never acted on.
-
-## Output discipline
+## Rules
 
 - Never act on `--dry-run`.
-- Never overwrite a hand-edited file without its own yes.
-- Never delete an orphan without its own answer.
-- Never downgrade an `ahead` artifact.
+- Never overwrite a hand-edited file or delete an orphan without its own yes.
+- Never downgrade an `ahead` artifact, and never touch a `detached` one: the repository owns it.
+- A `removed` line is an agent or the router of a workflow library the repository dropped. The run deletes it.
 - Never change the user's git config without asking.
