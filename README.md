@@ -40,6 +40,10 @@ The files Substrate writes into your repository run without the plugin. To check
 
 A file can name the files it is written from, such as `depends-on: docs/goals/launch.md` in its frontmatter. When one of them changes, `check` says that the file is behind and gives the command that shows the change. Once you update the file, the files that depend on it are next. `/document-lint --behind --fix` works through them in order.
 
+## See what changed
+
+Each version has [release notes](https://github.com/getfatday/substrate/releases) that say what is new, what is fixed and what stopped working. After an update, run `/substrate:upgrade` in each repository that uses Substrate.
+
 ## Report a problem
 
 [Open an issue](https://github.com/getfatday/substrate/issues/new/choose) and fill in the form. Remove anything private first. Each accepted report becomes a test, and the fix ships in a new version.
