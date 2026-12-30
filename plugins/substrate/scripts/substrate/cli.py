@@ -82,7 +82,8 @@ def check(root: Path, manifest_path: Path, paths: tuple[Path, ...] = (), base: s
     if manifest is None:
         return Report(tuple(sorted(found)), (), ())
     kinds, definitions, found = bind.load_kinds(manifest, root)
-    instances, scanned, empty = bind.scan(root, manifest, kinds, {manifest.path, index.path(manifest), routes.path(manifest)} | set(manifest.kinds.values()))
+    links: list[Note] = []
+    instances, scanned, empty = bind.scan(root, manifest, kinds, {manifest.path, index.path(manifest), routes.path(manifest)} | set(manifest.kinds.values()), links)
     targets, unread = bind.load_targets(manifest, root, kinds, instances)
     hosted = children.globs(manifest, kinds)
     unmatched, notes = bind.unmatched(root, manifest, [c for c in empty if (c.glob, c.kind) not in hosted], instances, base, kinds)  # a host may have no child yet
@@ -103,6 +104,7 @@ def check(root: Path, manifest_path: Path, paths: tuple[Path, ...] = (), base: s
 
     late = behind.notes(root, bind.display(manifest.path, root), instances, ctx)
     notes += [n for n in late if under(n.file) or n.file == bind.display(manifest.path, root)]
+    notes += [n for n in links if under(n.file)]
     picked = [i for i in instances if under(i.path)]
     reported = [v for v in scanned if v.rule_id == "collection-unmatched" or under(v.file)]
     violations = found + unread + reported + unmatched + named + validate.validate(picked + targets, ctx) + index.violations(root, manifest, kinds, instances) + kindskill.violations(root, manifest, kinds) + routes.violations(root, manifest, kinds, instances) + rendered.violations(root, manifest, kinds, instances)

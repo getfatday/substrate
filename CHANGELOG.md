@@ -2,6 +2,12 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:upgrade` in a repository that uses Substrate to bring its files up to date.
 
+## 0.10.1
+
+### Fixed
+
+- **A broken symbolic link no longer stops `check`.** `check` crashed on a link to a missing file, so it checked nothing. Now it checks every other file. When a collection covers the link, one line names it, and the check still passes. The other commands that read your files, such as `/substrate:define` and `/substrate:map`, no longer crash on it either.
+
 ## 0.10.0
 
 ### New

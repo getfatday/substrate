@@ -654,9 +654,10 @@ def load_kinds(manifest: Manifest, root: Path, texts: Mapping[str, str] = Mappin
     return loaded, list(docs.values()), out
 
 
-def walk(root: Path, ignore: list[re.Pattern[str]], suffixes: tuple[str, ...] = (Format.MARKDOWN.suffix,)) -> Iterator[tuple[str, Path]]:
+def walk(root: Path, ignore: list[re.Pattern[str]], suffixes: tuple[str, ...] = (Format.MARKDOWN.suffix,), broken: list[tuple[str, Path]] | None = None) -> Iterator[tuple[str, Path]]:
     """Every file under the root with one of `suffixes`, markdown by default, that no ignore glob
-    matches, in sorted order."""
+    matches, in sorted order. A symbolic link to a file that is not there has nothing to read, so
+    it is left out, and added to `broken` when that is given."""
     for dirpath, dirnames, filenames in os.walk(root):
         rel = Path(dirpath).relative_to(root).as_posix()
         prefix = "" if rel == "." else rel + "/"
@@ -664,7 +665,11 @@ def walk(root: Path, ignore: list[re.Pattern[str]], suffixes: tuple[str, ...] = 
         for name in sorted(filenames):
             path = prefix + name
             if name.endswith(suffixes) and not any(rx.fullmatch(path) for rx in ignore):
-                yield path, Path(dirpath, name)
+                file = Path(dirpath, name)
+                if os.path.exists(file):  # False for a link that loops, where Path.exists may raise
+                    yield path, file
+                elif broken is not None and file.is_symlink():
+                    broken.append((path, file))
 
 
 def operations(manifest: str, kinds: Iterable[tuple[str, str]]) -> frozenset[str]:
@@ -732,20 +737,23 @@ def bind(path: str, frontmatter: dict[str, object] | None, discriminator: str, c
     return None if value is None else Binding(path, str(value), None)
 
 
-def scan(root: Path, manifest: Manifest, kinds: dict[str, Kind], skip: set[Path]) -> tuple[list[Instance], list[Violation], list[Collection]]:
+def scan(root: Path, manifest: Manifest, kinds: dict[str, Kind], skip: set[Path], notes: list[Note] | None = None) -> tuple[list[Instance], list[Violation], list[Collection]]:
     """Bind and read every markdown and TSV file under the root. `skip` holds the definition files.
 
     Also returns the collections whose glob matches no file, for unmatched() to judge. A
     collection whose every match an earlier one binds is a violation here, whatever its kind.
+    A broken symbolic link that a collection binds goes to `notes`, not to the violations: in the
+    copy of the index that `check --staged` reads, a link to a file git does not hold is broken too.
     """
     collections = [(glob_regex(c.glob), c) for c in manifest.collections]
     matched: set[Collection] = set()
     instances: list[Instance] = []
     out: list[Violation] = []
     paths: list[str] = []
+    broken: list[tuple[str, Path]] = []
     all_kinds = {**BUILTIN, **kinds}
     ops = operations(display(manifest.path, root), [(n, display(p, root)) for n, p in manifest.kinds.items()])
-    for path, file in walk(root, [glob_regex(g) for g in manifest.ignore], tuple(f.suffix for f in Format)):
+    for path, file in walk(root, [glob_regex(g) for g in manifest.ignore], tuple(f.suffix for f in Format), broken):
         if file in skip or _folder(path) in ops:
             continue
         paths.append(path)
@@ -795,6 +803,15 @@ def scan(root: Path, manifest: Manifest, kinds: dict[str, Kind], skip: set[Path]
             instances.append(instance(file, root, kind, doc))
         except parse.TableError as e:
             out.append(_parse_violation(path, e))
+    for path, file in broken:
+        if file in skip or _folder(path) in ops:
+            continue
+        paths.append(path)
+        binding = bind(path, None, manifest.discriminator, [(rx, c) for rx, c in collections if reads(kinds.get(c.kind), path)])
+        if binding is not None:
+            matched.add(binding.collection)
+            if notes is not None:
+                notes.append(Note(path, f"it is a symbolic link to `{os.readlink(file)}`, which is not there, so it is not checked"))
     empty = []
     for rx, c in collections:
         if c in matched:

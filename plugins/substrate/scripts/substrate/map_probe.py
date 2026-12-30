@@ -141,6 +141,7 @@ def scan(root: str) -> tuple[dict[str, str], dict[str, str], dict[str, tuple[lis
                         if n.endswith('.md'):
                             ignored[os.path.relpath(os.path.join(sub, n), root).replace(os.sep, '/')] = reason
         dirnames[:] = keep
+        filenames = [n for n in filenames if os.path.exists(os.path.join(dirpath, n))]  # a broken link has nothing to read
         tree[rel] = (keep, sorted(filenames))
         for n in sorted(filenames):
             if n.endswith('.md'):
