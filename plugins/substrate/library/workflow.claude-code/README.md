@@ -76,7 +76,7 @@ morning.
 | [refactoring](./skills/workflow/playbooks/refactoring.md) | a behavior-preserving change to structure or shape. |
 | [prototype](./skills/workflow/playbooks/prototype.md) | a throwaway sketch to make a design or behavioral decision cheaply, or to settle an empirical fork by observing it. |
 | [visual parity](./skills/workflow/playbooks/visual-parity.md) | pixel-exact ui equivalence between two implementations. |
-| [authoring a skill](./skills/workflow/playbooks/authoring-a-skill.md) | writing or editing a SKILL.md. |
+| [authoring a skill](./skills/workflow/playbooks/authoring-a-skill.md) | writing or editing a skill, a playbook, a principle or a rule that agents follow. it watches agents do the job without the text first, then with it. |
 | [eval](./skills/workflow/playbooks/eval.md) | test how a skill or prompt change affects agent behavior, blinded. |
 | [babysit](./skills/workflow/playbooks/babysit.md) | drive a pr or a stack to merge-ready: conflicts, review threads, ci. |
 | [shipping](./skills/workflow/playbooks/shipping.md) | independently verify a green stack, then land the contiguous verified run bottom-up through github by default or origin when available. |

@@ -23,6 +23,7 @@ The remaining triggers live only here:
 - A fork you could settle by running something → prototype it per `playbooks/prototype.md` instead of asking.
 - Code → name the data shape first. Across a function boundary → **architect**. Fan-out → **swarm**. Bakeoff → **arena**. Contested design → **interrogate**.
 - Creating, editing, or changing the status of a file of a kind this repository defines → the kinds index, `.substrate/index.md`, names every kind and the skill that holds its instructions. Read that skill, follow the operation it names for what you are doing (`create.md`, `edit.md` or `transition.md`), and run `substrate check` on the file, as the operation spells the command, before you commit. A request that already fired the kind's skill is on this route, so follow it and add nothing. No index, no typed records.
+- Writing or changing a text that agents follow (a skill, a playbook, a principle, a rule in `AGENTS.md` or `CLAUDE.md`) → the **Authoring a skill** playbook, whatever the user calls the text.
 - Prose, your reply included → **unslop**. Docs, PR descriptions, commit messages → **technical-writing**.
 - Before commit → `/deslop` from the `cursor-team-kit` plugin. Before review → **no-comments**.
 - Shipping UI / IDE / CLI → `control-ui` or `control-cli` from `cursor-team-kit`.

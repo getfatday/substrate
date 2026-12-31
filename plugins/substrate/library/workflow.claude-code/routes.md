@@ -10,7 +10,7 @@ The playbooks live in the `workflow` skill, `skills/workflow/SKILL.md`. A step t
 
 | name | when | path | called by |
 |---|---|---|---|
-| authoring-a-skill | Authoring or modifying a skill. **You own the skill's voice.** | skills/workflow/playbooks/authoring-a-skill.md | |
+| authoring-a-skill | Authoring or modifying a skill. **You own the skill's voice, and whether it changes what an agent does.** This playbook is for every text that agents follow: a skill, a playbook, a principle, a rule in the project's instructions. "Skill" below means any of them. For an edit that changes no meaning, such as spelling or a moved link, run only steps 4 and 6. | skills/workflow/playbooks/authoring-a-skill.md | |
 | autonomous-run | Autonomous run. **You own the done predicate. Define done, then drive to it without stopping.** | skills/workflow/playbooks/autonomous-run.md | hillclimb |
 | autopilot-full | Autopilot-full. **You own the verdicts, never the PRs. One owner carries each PR from build to merge, and nothing merges until your swarm, which never wrote the code, has proven the code that lands.** A verdict covers one patch and green CI covers one head. Step 4 runs a full swarm once, and again only for a major change. The patch-id rule in `playbooks/shipping.md` can carry a lane's result, and every new head needs its own green CI. | skills/workflow/playbooks/autopilot-full.md | autopilot-stack |
 | autopilot-stack | Autopilot-stack. Run the Autopilot-full playbook, but do not merge. | skills/workflow/playbooks/autopilot-stack.md | |

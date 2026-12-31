@@ -2,6 +2,13 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:upgrade` in a repository that uses Substrate to bring its files up to date.
 
+## 0.14.0
+
+### New
+
+- **A skill gets tried on an agent before it reaches you.** Ask `/substrate:workflow` to write a skill, and it first watches fresh agents do the job without one. It writes only for what went wrong, then gives them the job again with the skill. When nothing goes wrong, it writes none and asks you for a case that did. This takes longer and costs more than before.
+- **Playbooks, principles and rules get the same care.** Ask for any text that agents follow, and it goes the same way. A test or a lint comes first when one can catch the mistake. Fixing a typo stays a quick edit.
+
 ## 0.13.0
 
 ### New
