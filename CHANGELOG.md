@@ -2,6 +2,13 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:upgrade` in a repository that uses Substrate to bring its files up to date.
 
+## 0.13.0
+
+### New
+
+- **Ask how other projects solved something before you build it.** `/substrate:workflow` has a new playbook, "Prior art". Ask how others do a thing, and it reads three to five real systems, then tells you what to copy, what to do differently and what nobody has solved.
+- **Agents look at what people already use before they design something new.** The "Exhaust the Design Space" principle now asks for that first, then for the prototypes. Small changes stay small.
+
 ## 0.12.1
 
 ### Fixed

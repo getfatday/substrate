@@ -45,7 +45,7 @@ Read the leaf skill in full for any principle you apply. Each entry names when i
 - **Minimize Reader Load.** Reviewing or shaping code that's hard to trace. Count layers and hidden state, collapse one-caller wrappers, shrink mutable scope.
 - **Outcome-Oriented Execution.** Planned rewrites and migrations with explicit phase boundaries. Converge on the target architecture, don't preserve throwaway compatibility states.
 - **Experience First.** Product, UX, or feature-scope tradeoffs. Choose user delight over implementation convenience.
-- **Exhaust the Design Space.** A novel interaction or architectural decision with no precedent. Build 2-3 competing prototypes and compare before committing.
+- **Exhaust the Design Space.** Designing something new to this codebase: a format, a system, a way of working, a novel interaction. Open two or three things people already use for it, and read what went wrong for them, before you design. What you remember about them does not count. Then build 2-3 competing prototypes for what is still open.
 - **Build the Lever.** Any non-trivial work. Build the tool that does or proves it (codemod, script, generator), not by hand. The tool is the artifact a reviewer reruns.
 
 **Architecture**
@@ -120,4 +120,4 @@ Decide the route before you match a playbook. The first line that fits wins.
 
 Open a playbook's steps at `playbooks/<title>.md`, with the title in kebab case. Copy its steps into the todolist tool first.
 
-Investigation, Bug fix, Perf issue, Hillclimb, Runtime forensics, Trace forensics, Feature, Refactoring, Prototype, Visual parity, Authoring a skill, Eval, Babysit, Shipping, Autonomous run, Autopilot-full, Autopilot-stack, Session pickup, Pause safely, Multi-phase plan, Migrating a repository with its own types, Worktree cleanup, Opening a PR.
+Investigation, Prior art, Bug fix, Perf issue, Hillclimb, Runtime forensics, Trace forensics, Feature, Refactoring, Prototype, Visual parity, Authoring a skill, Eval, Babysit, Shipping, Autonomous run, Autopilot-full, Autopilot-stack, Session pickup, Pause safely, Multi-phase plan, Migrating a repository with its own types, Worktree cleanup, Opening a PR.
