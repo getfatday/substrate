@@ -125,7 +125,7 @@ A log a helper appends to, one record per row, is a tsv kind: `"format": "tsv"`,
 
 	`"good"` is one line on what a good file lets its reader do. `lessons` holds the rules that mistakes earned. The create and edit operations show `good` and each `do`. `scar`, `try` and `ask` stay in the answers.
 
-	Leave out `lifecycle` when the file has no status. Leave out `triggers` and the name alone finds the kind. `required` defaults to false. Every text value is one line without `|`. `files` lists every glob of the kind, each once; the generator adds the ones the manifest lacks to its Collections, in that order. It adds a row for each child's path too, from the folder the kind's files sit in, so a file created there is checked, and writes an `index.md` with an empty `## Contents` section in each folder a glob names, unless one is there; the manifest's `ignore` list keeps that index from being checked as a file of the kind.
+	Leave out `lifecycle` when the file has no status. Leave out `triggers` and the name alone finds the kind. `required` defaults to false. Every text value is one line without `|`. `files` lists every glob of the kind, each once; the generator adds the ones the manifest lacks to its Collections, in that order. It adds a row for each child's path too, from the folder the kind's files sit in, so a file created there is checked, and writes an `index.md` with an empty `## Contents` section in each folder a glob names, unless one is there; with `"index": false` it writes none, for a folder that a program reads whole or that many branches add files to at once; the manifest's `ignore` list keeps that index from being checked as a file of the kind.
 2. Run `python3 scripts/run.py define .substrate/kinds/<name>/answers.json` from the repository root. `scripts/run.py` is in this skill's folder.
 3. Show the user the generator's output as it printed it. Then explain each line in plain words:
 	- `write` lines name the files it wrote. The run writes another kind's skill again when the new kind links to that kind or hosts it, since that skill lists what consumes it.
@@ -155,9 +155,16 @@ A kind's operations are generated, so an edit to them is lost or becomes a confl
 
 1. Read the file that went wrong, the request behind it, and `create.md`. Find what let the mistake through: a wrong start, a missing field or section, an `about` that misleads, or nothing at all.
 2. Fix the cause where the answers hold it. A field, a start or a check beats a sentence. When only a sentence can help, add a lesson: `do`, the rule in one or two sentences, `scar`, what went wrong this time, `try`, a request that brings the mistake out, and `ask`, a question on the file whose yes means that the rule held. A mistake that a lesson already covers changes that lesson and adds none. Word `good` and `do` as `references/how-a-rule-reads.md` says.
-3. See it fail first. Before you run the generator, give `try` to a fresh agent in a copy of the repository, and answer `ask` on the file it writes. A yes means that the request does not bring the mistake out, so make it harder. After two tries that pass, say that you could not repeat the mistake, and ask whether to keep the lesson.
-4. Run the generator, and give the same `try` to another fresh agent. Then do the same with the `try` of each older lesson that the change touches.
-5. Report the mistake, what changed in the answers, and the answer to `ask` before and after. One run each way is a sign and no proof, so say how many you ran.
+3. Run the generator. Commit nothing yet, since the next step compares with the last commit.
+4. Run `python3 scripts/run.py try <name>` from the repository root. It prints what it would run and about what it costs, and calls nothing. Show the user the price, and add `--yes` once they agree. Each run is a Claude Code session in a copy of the repository, once with the skill as last committed and once as it is now, for every lesson with a test.
+5. Read what the runs left, in the folder that the last line names. Do not go by the counts alone.
+	- Broken before and held now: the repair works.
+	- Held before too: the request does not bring the mistake out. Make it harder, once. If it still holds, say that you could not repeat the mistake, and ask whether to keep the lesson.
+	- Broken now: change the lesson or its cause, not the question.
+	- An older lesson that does worse now: the change harmed it, so fix that first.
+6. Report the mistake, what changed in the answers, and the counts before and now with the number of runs. A few runs are a sign and no proof.
+
+Without the `claude` command, give `try` to a fresh agent in a copy of the repository instead, before and after the generator runs, and answer `ask` on the file it writes.
 
 Take a lesson out when its `try` passes without it.
 

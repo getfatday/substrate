@@ -26,6 +26,8 @@ earlier one:
       "sections": [{"heading", "required"?, "about"?, "file"?, "kind"?}, ...],   file and kind: a facet
       "lifecycle": {"field"?: "status", "start": [...], "moves": [{"from", "to", "when"?}, ...]},
       "hooks": [{"from", "to", "hook", "does"?, "skill"?, "message"?}, ...],     on lifecycle moves
+      "index": "Optional: false when a program reads every file of the folder, or many branches add files to
+                                                       it at once: the folder gets no index.md",
       "good": "Optional: what a good file lets its reader do, in one line",
       "lessons": [{"do", "scar", "try"?, "ask"?}, ...],   what went wrong once and the rule it earned. The
                                                        operations hold `do` alone; the rest stays here, to test it
@@ -71,7 +73,7 @@ row a child would not be checked (D40). Each folder that the kind's globs or its
 such as `rfcs` for `rfcs/*.md`, gets an `index.md` with an empty `## Contents` section, which the
 create operation fills, unless the folder holds one already; the manifest's `ignore` list keeps
 that index, and one the folder held already with no `type:` line, from being checked as a file of
-the kind (D41, D49). Once every kind is written, it regenerates the index and runs `check`
+the kind (D41, D49). With `"index": false`, the kind's own folders get none. Once every kind is written, it regenerates the index and runs `check`
 once, and prints what it reports.
 
 The same answers give the same files, so a re-run changes nothing. A file the run would
@@ -168,6 +170,7 @@ class Answers:
     template_text: str = ""
     good: str = ""  # what a good file lets its reader do
     lessons: tuple[Lesson, ...] = ()
+    index: bool = True  # its folders hold an index.md that create fills
     by_name: bool = False  # its operations check a file with `check --as`, wherever it sits: a library kind, whose globs are a host's defaults (D151)
 
 
@@ -279,7 +282,7 @@ def parse_answers(data: object, manifest: Manifest, reserve: bool = True, hosted
     `reserve`, a new kind may not take a name `reserved` refuses; Substrate's own kinds pass False.
     `hosted` holds the globs other kinds' children bind to this kind (`hosted()`), which `files`
     need not list."""
-    top = _take(data, "answers", {"name": str, "extends": str, "display": str, "description": str, "purpose": str, "format": str, "writer": str, "template": str, "files": object, "lines-max": int, "rules": list, "naming": str, "triggers": list, "fields": list, "sections": list, "lifecycle": dict, "hooks": list, "scoped": list, "children": list, "mode": str, "phases": list, "typed": bool, "good": str, "lessons": list}, ("name", "description"))
+    top = _take(data, "answers", {"name": str, "extends": str, "display": str, "description": str, "purpose": str, "format": str, "writer": str, "template": str, "files": object, "lines-max": int, "rules": list, "naming": str, "triggers": list, "fields": list, "sections": list, "lifecycle": dict, "hooks": list, "scoped": list, "children": list, "mode": str, "phases": list, "typed": bool, "good": str, "lessons": list, "index": bool}, ("name", "description"))
     name = top["name"]
     if not bind.NAME.fullmatch(name):
         raise DefineError(f"name `{name}` must be kebab case, such as decision-record")
@@ -452,7 +455,7 @@ def parse_answers(data: object, manifest: Manifest, reserve: bool = True, hosted
     template = _line(top["template"], "template") if "template" in top else ""
     if template and kind.format is Format.TSV:
         raise DefineError("template is for a markdown kind; a tsv kind's template is its header row")
-    return Answers(kind, files, paths, _line(top.get("naming", ""), "naming") if "naming" in top else "", purpose, field_notes, section_notes, move_notes, tuple(warnings), writer=writer, template=template, typed=top.get("typed", False), discriminator=manifest.discriminator, good=_line(top["good"], "good") if "good" in top else "", lessons=tuple(lessons))
+    return Answers(kind, files, paths, _line(top.get("naming", ""), "naming") if "naming" in top else "", purpose, field_notes, section_notes, move_notes, tuple(warnings), writer=writer, template=template, typed=top.get("typed", False), discriminator=manifest.discriminator, good=_line(top["good"], "good") if "good" in top else "", lessons=tuple(lessons), index=top.get("index", True))
 
 
 def found(root: Path, a: Answers) -> Answers:
@@ -651,7 +654,7 @@ def render_create(a: Answers) -> str:
         steps = [f"Name the file: {where}. A file is a {k.name} only when its path matches {_either(a.files, 'or')}{names}.", step]
     else:
         steps = [f"Name the file: {a.naming or 'where the playbook that writes it puts it'}. No collection binds it, so it may sit anywhere, outside the repository too.", step]
-    if k.format is Format.MARKDOWN and a.files:
+    if k.format is Format.MARKDOWN and a.files and a.index:
         steps.append("If the file's folder holds an `index.md`, add `- [<title>](<file name>)` for it under `## Contents` in its folder's `index.md`.")
     steps.append(f"Run `{_check(a)}` and fix each line it prints.")
     lines = ([f"Follow `{a.writer}`, which writes this file. The steps below hold the file to its kind.", ""] if a.writer else []) + [f"# Create a {_lower(k.title)}", "", k.description, "", *_good(a)]
@@ -886,7 +889,7 @@ def _indexes(root: Path, manifest: Manifest, a: Answers) -> tuple[list[str], lis
     yet: those the run writes, for a folder that holds none, and those it adds to `ignore`, which
     are those plus each the folder holds already with no `type:` line (D49). A folder index that
     names its kind is left to it."""
-    globs = (*a.files, *(c.glob for c in a.children)) if a.kind.format is Format.MARKDOWN else ()  # a log's folder takes no index of markdown links
+    globs = (*(a.files if a.index else ()), *(c.glob for c in a.children)) if a.kind.format is Format.MARKDOWN else ()  # a log's folder takes no index of markdown links
     found = [p for p in dict.fromkeys(folder_index(g) for g in globs) if p and p not in manifest.ignore]
     write = [p for p in found if not (root / p).exists()]
     return write, [p for p in found if p in write or _untyped(root / p, manifest.discriminator)]

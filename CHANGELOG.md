@@ -2,6 +2,13 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:upgrade` in a repository that uses Substrate to bring its files up to date.
 
+## 0.12.0
+
+### New
+
+- **You can test a repaired skill before you keep it.** When you turn a mistake into a lesson for a document type, `/substrate:define` can now repeat the request that went wrong, with the skill as you last committed it and as it is now, and show you both results. It tells you the price first and works in copies, so your files stay as they are. It needs the `claude` command.
+- **A document type's folder no longer has to hold an `index.md`.** Set `"index": false` in the type's `answers.json` when a program reads every file in the folder, or when many branches add files to it at once.
+
 ## 0.11.1
 
 ### Fixed
