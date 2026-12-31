@@ -2,6 +2,12 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:upgrade` in a repository that uses Substrate to bring its files up to date.
 
+## 0.10.2
+
+### Fixed
+
+- **`/ketchup` has a new text.** It still catches you up and lists each decision that waits on you. In tests beside the old text it did as well, with replies about as long. It is the first skill whose text is generated from the event model.
+
 ## 0.10.1
 
 ### Fixed
