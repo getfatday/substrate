@@ -2,6 +2,12 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:upgrade` in a repository that uses Substrate to bring its files up to date.
 
+## 0.10.3
+
+### Fixed
+
+- **`/ketchup` has its handwritten text again.** The generated text did as well in tests, but the handwritten skills are what we measure generated ones against, so they stay. You have nothing to do.
+
 ## 0.10.2
 
 ### Fixed

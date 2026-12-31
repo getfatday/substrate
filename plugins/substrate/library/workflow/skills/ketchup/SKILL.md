@@ -1,100 +1,43 @@
 ---
 name: ketchup
-description: "Use when the user types `/ketchup`. It briefs them on everything since their last message and lays out every decision only they can make, so they can decide from the reply alone. It is read-only, so do not use it to do the remaining work."
+description: "Catch the user up on what changed in this chat since their last message, in plain words and small visuals. List every item waiting on them with what they need to decide it from the reply alone. Use for /ketchup."
 disable-model-invocation: true
 ---
 
-# Catch up on this chat
+# Ketchup
 
-When the user types `/ketchup`, catch them up on what happened in this chat and lay out every action item they must decide. Everything serves one idea: the user can make every call from your reply alone.
+Catch the user up on what changed in this chat since the last message they wrote before `/ketchup`, and help them understand each change, not only where it stands. Then lay out every call waiting on them so they can make it from your reply alone. Notifications and subagent results are not their messages. Assume the user remembers their last message and nothing after it.
 
-Key terms:
-- The **starting point** is the user's own most recent message before `/ketchup`.
-- An **action item** is a decision or step only the user can take.
-- A **call** is the decision the user makes on one or more action items.
+Use [`/bro`](../bro/SKILL.md)'s voice, not its task: plain words, short sentences, no jargon, like one person catching up another. Say what changed for the user, not how you did it. Say "the tests pass", not "CI is green". Leave out hashes, file paths, commands, build numbers, and test counts unless the user needs one to act. Call each PR, branch, or agent by a name the user would know, not by a label you invented. If a fact needs context to make sense, give the context or leave the fact out.
 
-This turn is read-only. Do not edit code, launch an app or job, or post anything. Build visuals only from material you already hold.
+## Gather what changed
 
-## How it sounds
+Keep this turn read-only. Make visuals only from what you already have: do not change code, start an app or a job, or post anything. Collect your own work since that message, reports from subagents, and messages from anyone else in this chat. Check the current state of each PR, CI run, or agent this chat touched. Check each number you will show against the facts it comes from, and say so when you correct one.
 
-Write in the voice of the `/bro` skill (`../bro/SKILL.md`), but do not do its job. Use plain wording and short sentences, avoid jargon, and sound like one person bringing another up to speed. Write "the tests pass" rather than "CI is green". Explain what each change is and means for the user, not just its status or the steps you took.
+An action item is a call or step only the user can take, such as a product choice, an approval, an irreversible action, or access you lack. Include any still waiting on the user, even one raised before their last message. Work you can still do yourself is not an action item. Never make up a call to fill the reply. A step the user did not ask for and the work does not need is not an action item, unless it is irreversible and waiting on the user: give it one line and no visual.
 
-Leave out commit hashes, file paths, commands, test counts and build numbers, unless the user needs one to act. Use the names the user already knows for PRs, branches and agents, never labels you made up. If a fact only makes sense with background, give the background or drop the fact.
+One call can cover many items, such as each PR in a set awaiting merge. For each item, collect its link, what it changes for users, the evidence behind your pick, its risk, and your pick. Write "unknown" for a fact the call needs that you do not know. Leave out a link you do not have.
 
-## 1. Find what changed
+## Write the reply
 
-**Collect the changes.** Find the starting point, skipping notifications and subagent results, which are not user messages. Assume the user recalls their own last message and knows nothing after it. From the starting point on, gather your own work, subagent reports, and messages from any other participant in the chat.
+Spend words on the calls, not on the story. Keep what happened under 100 words, not counting pictures, and shorter when less happened. Leave out work that changed nothing for the user. Give each item about 30 words. The reply grows with the number of items: two items need well under 150 words in all, not counting pictures, and thirty need far more. Never cut items or shrink them to stay under a word count: no count in place of a list, and no link in place of an item. A link can add depth, but the reply alone must be enough to decide.
 
-**Check states and numbers.** Look up the current state of every PR, CI run and agent this chat has touched. Verify every number you will show against its source facts. If you fix one, tell the user it was corrected. Keep this check even when you shorten the reply.
+Open with one short sentence that names what waits on the user, or says nothing does. The action items give the detail. If nothing happened and nothing waits on the user, say so and stop.
 
-## 2. Find what waits on the user
+Then show what happened, pictures first. Embed inline the screenshots and videos the work produced, then any diagram that explains a change. Then sum up in one short bullet per thing the user asked for: what came of it, and whether it is done, still running, failed, or not checked. Write each line the way you would say it out loud: "Search was slow from a missing index", not "Search review: done" or "Slow search: missing index". Name any bug found and fixed on the way. Each line must stay true when read alone. Never mark something done that still waits on the user, and leave out anything the action items say. Under the summary, give at most three short lines that change what the user knows or must do. Then name in one line any work left that you can do yourself.
 
-**Keep only action items.** Examples: a product decision, sign-off on something, a step that cannot be undone, or access you do not have. Include every action item still pending on the user, even one raised before the starting point.
+Then list the action items. Ask the call the user owns, such as merge, approve, or pick, and give your pick. A step you would take first goes in your pick. So does anything that must happen first, and anything that cannot be undone. Give the number or link of each PR, issue, or agent a call is about, also in a call between options.
 
-Not action items:
-- Work you can still do yourself.
-- A decision you invent so the reply has something to ask.
-- A step the user never asked for and the work does not need. Exception: an irreversible one still pending on the user gets one line and no visual.
+Fit the shape to the call. A call about one item is one bullet: the call, your pick, what it changes for users, the evidence behind your pick, and its risk, with the item named once. When items share a call, write the call and your pick once, then give each item its own bullet, riskiest first: its link and name, what it changes for users, the evidence behind your pick, and its risk. Name an item's pick only where it differs from the call's. Give each item's risk even when it is low, such as "Low risk: only the colors change." Say what waiting costs only when it is more than a delay, such as a deadline or lost data.
 
-One call may span many action items, such as every PR in a set waiting to be merged. If no action item is left, skip to part 3.
+For a call between options, give every option the work weighed, each with what it gets the user and what it costs, and the current state when there is one. Those costs are the call's risk, so add no separate risk line. When the screenshots above show the options, write each option's gain and cost under its screenshot.
 
-**Pick an answer for each call.** For each action item, gather its link, effect on users, the evidence for your recommendation, its risk, and the recommendation. If the call needs a fact you lack, write "unknown" in its place. If you have no link, omit it.
+## Visuals
 
-The recommendation names the decision the user owns (merge, approve, pick) and your answer, plus any step you would take first, any prerequisite, and anything that cannot be reversed.
+A visual is a picture: a screenshot, a video, a Mermaid diagram, a chart or diagram from `/visualize`, or a generated image. A Markdown table is not a visual, even with before and after columns.
 
-## 3. Tell the user
+When something is easier to grasp as a picture than as sentences, draw it: how a design or system works, a PR stack or dependency chain with each PR's state, a before and after of a fix, or options side by side. Never draw a status list, a list of action items, or boxes with nothing connecting them. Never give a fact twice, in text or across visuals.
 
-### Pictures
+Keep each visual small enough to read at a glance: at most six boxes, with at most eight words in each. Write labels as plain words a person would say, not tags like "Tests: pass". A fact that needs a sentence belongs in the text, or nowhere.
 
-Draw a picture only when it is clearer than prose: how a system or design behaves, PRs that depend on one another with the state of each, a fix before and after, or options side by side. Do not draw lists of statuses or of action items, or boxes with no links between them.
-
-Visuals are screenshots, videos, Mermaid diagrams, `/visualize` charts or diagrams, and generated images. A Markdown table never counts, even one with before and after columns.
-
-- Embed screenshots and videos of a visible change inline; do not just link them.
-- Use Mermaid for how things connect and a `/visualize` chart for numbers, built only from facts you have.
-- Use at most six boxes per visual and at most eight words per box.
-- Write labels as plain spoken words, not tags like "Tests: pass"; a fact needing a full sentence goes in the text or is dropped.
-- If screenshots already show the options, put each option's benefit and cost under its screenshot, not in a new diagram.
-- Do not make up numbers, draw or generate a screen you never captured, or link artifacts that do not exist.
-
-If a visible change has no screenshot, mark its summary bullet "No screenshot yet," and describe in that bullet what changed on screen. Never cut that bullet for length.
-
-Each fact appears once, in text or a visual. Wrong: a before-and-after diagram plus a text line repeating the same change. Right: the diagram alone.
-
-### The reply
-
-**Opening line.** One short sentence naming what is pending on the user, or saying nothing is. Details go in the action items. If nothing happened and nothing is pending, say that and stop.
-
-**The summary.** Put the work's screenshots and videos first, inline, then any diagram that explains a change. Then write one short bullet for each thing the user asked for, plus one for any bug found and fixed along the way. Each bullet gives the outcome for the user and a status: done, still running, failed, or not checked. Phrase it as you would say it aloud.
-- Good: "Search was slow from a missing index."
-- Bad: "Search review: done" or "Slow search: missing index".
-
-Every bullet must be accurate read alone. Nothing still needing the user is done, and nothing covered by an action item goes here. Keep it under 100 words, pictures not counted, shorter when less happened, and skip work that made no difference to the user. Spend words on the action items instead.
-
-Below the summary, add at most three short lines, each changing what the user knows or has to do.
-
-**Still mine to do.** One line naming the remaining tasks you can finish without the user.
-
-**Yours to decide.** List every action item, riskiest first.
-- A call on one action item is one bullet with the call, recommendation, user effect, evidence and risk, naming the item once.
-- When several action items share a call, state the call and recommendation once, then give each item a bullet, riskiest first, with its link and name, user effect, evidence and risk, and its own recommendation only if it differs.
-- Give the number or link of every PR, issue or agent a call concerns, option calls included; a title alone is not enough.
-- Always give the risk, even a low one: "Low risk: only the colors change." Say so if it cannot be undone.
-- Mention what waiting costs only when it goes beyond a delay, such as a missed deadline or lost data.
-- For a choice between options, list every option considered, with its benefit, cost, and current state if any; the costs are the risk, so add no separate risk line.
-
-Aim for about 30 words per action item; length scales with their count. Two should total well below 150 words, pictures not counted; thirty need far more.
-
-Never drop or compress action items to meet a word count. Never replace a list with a count, or an action item with a link. A link may add detail; never send remaining calls to a linked file.
-
-Again: the reply alone must let the user make every call.
-
-## What the reply holds
-
-In order: the opening sentence, the summary, the "still mine to do" line, and every action item, each part only when it applies.
-
-## Writing the reply
-
-Write short declarative sentences with no long dash and no colon as a connector. Lead with what changes for the user. Give each claim its evidence or a label (measured, inferred, or guess). Never hand the human a check you could run.
-
-Prose, your reply included → **unslop**. It is at `../unslop/SKILL.md`.
+Embed screenshots and videos inline when the change is visible, not only as links. If a visible change has none, mark its summary line "No screenshot yet," and say there what changed on screen. Draw diagrams and charts from facts you have: a Mermaid diagram for how things connect and a `/visualize` chart for numbers. Never invent a number, and never draw or generate a picture of a screen you did not capture. Link only artifacts that exist.
