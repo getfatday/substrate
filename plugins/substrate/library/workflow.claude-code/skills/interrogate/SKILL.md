@@ -24,6 +24,8 @@ Verify each finding per arena Phase F by rerunning its command. Keep a finding w
 
 Skip arena Phases C, D, and E. Adversaries find different failures, so the verdict keeps every verified finding, not one adversary's list.
 
+After the last rerun, settle each adversary's copy, per **Settle each copy** in `../workflow/SKILL.md`. First take back out the scope's changes you copied in, wherever they still match yours.
+
 ## Output
 
 - **Intent**: the restatement.

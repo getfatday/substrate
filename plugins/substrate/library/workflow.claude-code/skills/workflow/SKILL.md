@@ -101,6 +101,8 @@ You own every subagent's work. Review the diff and write your own summary. A sec
 
 **Fresh subagents by default.** Give a fix round, a follow-up, a retry, or the next queue item to a fresh subagent with the original kickoff, every later directive, and the prior agent's report and branch. Resume an existing subagent only when the work needs state that lives in it and is costly to move: its checkout, its uncommitted changes, or a process it still runs.
 
+**Settle each copy.** When a helper has ended, or you are done in a worktree you made for yourself, and no later step needs the copy, run `scripts/worktree-audit.sh --check <path>` from this skill's folder. If it prints nothing, or only what a build recreates, run `git worktree remove <path>`, with `--force` only when git refuses because of a submodule. Otherwise keep it, and name its path and what it holds in your reply, so that a person decides what goes. If it is in `/tmp`, which gets emptied, move it out with `git worktree move <path> <new path>` and never `mv`, or say that git refused. Check a copy that is not a worktree by hand, for edits, new or ignored files, and commits that no branch of the main repository holds.
+
 ## Writing the reply
 
 Write short declarative sentences with no long dash and no colon as a connector. Lead with what changes for the user. Give each claim its evidence or a label (measured, inferred, or guess). Never hand the human a check you could run.

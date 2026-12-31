@@ -43,6 +43,8 @@ If the candidates converge on one shape, that is strong agreement. Note it and s
 
 Verify the synthesized artifact like any other output, per the **prove-it-works** principle skill. If verification finds a problem the arena missed, either Phase A was wrong (re-frame and re-run) or a candidate caught it and you missed the graft (go back to Phase E). Don't paper over it.
 
+After the last check, settle each candidate's copy, per **Settle each copy** in `../workflow/SKILL.md`.
+
 ## Outputs
 
 One synthesized artifact, with a short synthesis note alongside naming the base and why, the cross-judge's verdict and the model it ran on, which differs from the parent's and shares its vendor on Claude Code, or that Phase C skipped the judge, each graft with its source candidate, what was rejected and why, any convergence or dropouts, and the verification result.

@@ -5,22 +5,99 @@
 # deletes anything; deletion stays a human-gated step in the playbook.
 #
 # Usage: worktree-audit.sh [-b|--base <ref>] [repo-path]
+#        worktree-audit.sh --check <worktree> [<list>]
 #   repo-path defaults to the current repo.
 #   -b sets the ref the MERGED column checks against (e.g. origin/integration).
 #   Without it the base is origin/HEAD, then origin/main, then origin/master.
 #   origin/HEAD is the remote's default branch, not necessarily the branch PRs
 #   merge into; pass -b when they differ.
+#   --check lists what would be lost with one worktree, and exits 0 only when that
+#   is nothing. With <list>, a file that holds the output of an earlier --check, it
+#   exits 0 only when nothing in the worktree has changed since.
 set -u
 
-base=""
+base=""; check=""; seen=""
 while [ $# -gt 0 ]; do
 	case "$1" in
 	-b|--base) [ $# -ge 2 ] || { echo "error: $1 needs a ref" >&2; exit 2; }; base="$2"; shift 2 ;;
+	--check) [ $# -ge 2 ] || { echo "error: $1 needs a worktree" >&2; exit 2; }; check="$2"; seen="${3:-}"; break ;;
 	-h|--help) sed -n '2,/^set -u/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
 	-*) echo "error: unknown option: $1" >&2; exit 2 ;;
 	*) break ;;
 	esac
 done
+
+# Prints a line for each thing in a checkout that no commit holds: what `git status`
+# lists, then what a paused rebase, merge or `git am` keeps, then the same for each
+# submodule. The flags override a git config that hides some of them.
+files_in() {
+	local dir f
+	if ! git -C "$1" status --porcelain --ignored --untracked-files=normal --ignore-submodules=none 2>/dev/null \
+		|| ! dir=$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null); then echo "unreadable $1"; return; fi
+	for f in rebase-merge/autostash rebase-apply MERGE_AUTOSTASH; do
+		[ -e "$dir/$f" ] && echo "paused $dir/$f"
+	done
+	git -C "$1" -c core.quotePath=false ls-files -s | awk -F'\t' '/^160000 /{print $2}' | while IFS= read -r f; do
+		[ -e "$1/$f/.git" ] || continue
+		{ files_in "$1/$f"; [ -d "$1/$f/.git" ] && unpushed_in "$1/$f/.git"; } \
+			| awk -v name="$f" '{print $0 " (in submodule " name ")"}'
+	done
+}
+
+# Prints the commits of a submodule's git folder that its remote does not have. The
+# folder goes with the worktree, and its branches and stashes go too.
+unpushed_in() {
+	git --git-dir="$1" --work-tree="$1" rev-list --oneline HEAD --all --not --remotes 2>/dev/null \
+		| sed 's/^/commit /'
+	[ "${PIPESTATUS[0]}" = 0 ] || echo "unreadable $1"
+	left_in --git-dir="$1" --work-tree="$1"
+}
+
+# Prints the commits that HEAD was on and moved away from, and that no ref holds. Only
+# this checkout's own log still knows them. An amend or a rebase keeps the author, the
+# time and the subject, so a commit that lives on in a newer version is left out.
+left_in() {
+	local old lost
+	old=$(git "$@" log -g --format=%H HEAD 2>/dev/null | sort -u)
+	[ -n "$old" ] || return
+	# shellcheck disable=SC2086
+	lost=$(git "$@" log --format='%at %ae %s%x09%h %s' $old --not HEAD --branches --tags --remotes 2>/dev/null)
+	[ -n "$lost" ] || return
+	git "$@" log --format='%at %ae %s' HEAD --branches --tags --remotes 2>/dev/null \
+		| awk -F'\t' 'NR == FNR {lost[++n] = $0; next} {kept[$0]} END {
+			for (i = 1; i <= n; i++) { split(lost[i], c, "\t"); if (!(c[1] in kept)) print "commit " c[2] } }' \
+			<(printf '%s\n' "$lost") -
+}
+
+# Prints all that goes with a worktree, except the commits on its own HEAD.
+held_in() {
+	local dir g
+	files_in "$1"
+	left_in -C "$1"
+	dir=$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null) || return
+	find "$dir/modules" -type d -name objects 2>/dev/null | while IFS= read -r g; do
+		unpushed_in "${g%/objects}" | awk -v dir="${g%/objects}" '{print $0 " (in " dir ")"}'
+	done
+}
+
+if [ -n "$check" ]; then
+	case "$seen" in ""|/*) ;; *) seen="$PWD/$seen" ;; esac
+	[ -z "$seen" ] || [ -f "$seen" ] || { echo "error: no such list: $seen" >&2; exit 2; }
+	# A worktree whose folder is gone is looked up in the repo this runs in.
+	[ -d "$check" ] && { cd "$check" || exit 2; check=$(pwd -P); }
+	head=$(git worktree list --porcelain 2>/dev/null | wt="$check" awk '
+		/^worktree /{n++; found = n > 1 && $0 == "worktree " ENVIRON["wt"]} found && /^HEAD /{print $2}')
+	[ -n "$head" ] || { echo "error: not a linked worktree: $check" >&2; exit 2; }
+	now=$(held_in "$check"
+		git rev-list --oneline "$head" --not --branches --tags --remotes | sed 's/^/commit /'
+		[ "${PIPESTATUS[0]}" = 0 ] || echo "unreadable $head")
+	[ -n "$now" ] && printf '%s\n' "$now"
+	[ -d "$check" ] || echo "The folder is gone. If it was moved, run: git worktree repair <new path>. If not, git drops \
+this worktree after three months, so save commits listed here now: git branch <name> $head" >&2
+	[ -n "$seen" ] || { [ -z "$now" ]; exit; }
+	[ "$now" = "$(cat "$seen")" ] && { [ ! -d "$check" ] || [ -z "$(find "$check" -cnewer "$seen" 2>&1)" ]; } && exit
+	echo "changed since $seen" >&2; exit 1
+fi
 
 repo="${1:-$(git rev-parse --show-toplevel 2>/dev/null)}"
 [ -z "$repo" ] && { echo "not in a git repo; pass a repo path" >&2; exit 1; }
@@ -28,7 +105,7 @@ cd "$repo" || exit 1
 git rev-parse --git-dir >/dev/null 2>&1 || { echo "error: not a git repo: $repo" >&2; exit 1; }
 
 # Main worktree is the first entry; everything else is a candidate.
-main_wt=$(git worktree list --porcelain | awk '/^worktree /{print $2; exit}')
+main_wt=$(git worktree list --porcelain | awk '/^worktree /{print substr($0, 10); exit}')
 
 if [ -z "$base" ]; then
 	for cand in "$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)" origin/main origin/master; do
@@ -77,11 +154,12 @@ now=$(date +%s)
 echo "# base: $base"
 printf "SIZE\tAGE\tMERGED\tDIRTY\tREMOTE\tPR\tLAST_CHAT\tBUCKET\tWORKTREE\n"
 
-git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt; do
+# HEAD comes from the list, since git still holds the commits of a worktree whose
+# folder is gone.
+git worktree list --porcelain | awk '/^worktree /{wt=substr($0, 10)} /^HEAD /{print $2 "\t" wt}' | while IFS=$'\t' read -r head wt; do
 	[ "$wt" = "$main_wt" ] && continue
 
 	size=$(du -sh "$wt" 2>/dev/null | awk '{print $1}')
-	head=$(git -C "$wt" rev-parse HEAD 2>/dev/null)
 	head_ts=$(git -C "$wt" log -1 --format='%ct' HEAD 2>/dev/null || echo 0)
 	age=$([ "$head_ts" -gt 0 ] 2>/dev/null && echo "$(( (now - head_ts) / 86400 ))d" || echo "?")
 
@@ -89,15 +167,21 @@ git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt;
 	# real signal; merge-base only catches fast-forward/rebase merges.
 	git merge-base --is-ancestor "$head" "$base" 2>/dev/null && merged=YES || merged=no
 
-	# Distinguish real WIP (tracked edits) from disposable untracked scratch.
-	porcelain=$(git -C "$wt" status --porcelain 2>/dev/null)
-	if [ -z "$porcelain" ]; then dirty=clean
-	elif printf '%s\n' "$porcelain" | grep -qv '^??'; then
-		dirty="wip:$(printf '%s\n' "$porcelain" | grep -cv '^??')"
-	else dirty="scratch:$(printf '%s\n' "$porcelain" | grep -c '^??')"; fi
+	# Tracked edits, commits HEAD moved away from, and what a rebase or a submodule
+	# holds, then new files, then
+	# ignored files. A worktree git cannot read is not clean.
+	held=$(held_in "$wt")
+	if [ -z "$held" ]; then dirty=clean
+	elif printf '%s\n' "$held" | grep -q '^unreadable '; then dirty=unreadable
+	elif n=$(printf '%s\n' "$held" | grep -c '^[^?!]'); then dirty="wip:$n"
+	elif n=$(printf '%s\n' "$held" | grep -c '^??'); then dirty="scratch:$n"
+	else dirty="ignored:$(printf '%s\n' "$held" | grep -c '^!!')"; fi
 
 	branch=$(git -C "$wt" symbolic-ref --quiet --short HEAD 2>/dev/null || echo "")
-	if [ -z "$branch" ]; then remote=detached
+	if [ -z "$branch" ]; then
+		# Commits that no ref holds are lost with the worktree.
+		n=$(git rev-list --count "$head" --not --branches --tags --remotes 2>/dev/null)
+		[ "$n" = 0 ] && remote=detached || remote="detached:${n:-?}"
 	elif git -C "$wt" show-ref --verify --quiet "refs/remotes/origin/$branch"; then
 		[ "$(git -C "$wt" rev-parse "origin/$branch" 2>/dev/null)" = "$head" ] \
 			&& remote=pushed \
@@ -123,10 +207,10 @@ git worktree list --porcelain | awk '/^worktree /{print $2}' | while read -r wt;
 	fi
 	recent=$([ "$last_ts" -gt 0 ] 2>/dev/null && [ $(( (now - last_ts) / 86400 )) -le 4 ] && echo yes || echo no)
 
-	case "$dirty" in wip:*) bucket=hold-wip ;; *)
+	case "$dirty:$remote" in wip:*|scratch:*|*:detached:*) bucket=hold-wip ;; *)
 		case "$pr" in */open|*/draft) bucket=hold-open-pr ;; *)
 			if [ "$recent" = yes ]; then bucket=verify-recent-chat
-			elif [ "$merged" = YES ] || [ "$pr" != "-" ]; then bucket=safe
+			elif [ "$dirty" = clean ] && { [ "$merged" = YES ] || [ "$pr" != "-" ]; }; then bucket=safe
 			else bucket=review; fi ;;
 		esac ;;
 	esac

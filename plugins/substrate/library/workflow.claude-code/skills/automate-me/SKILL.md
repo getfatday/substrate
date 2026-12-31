@@ -93,7 +93,7 @@ Show the draft to the user and take feedback. Expect multiple iterations. Cut ru
 
 ### 6. Land it
 
-Work in a worktree off main. Commit and open a PR. Don't push to main directly.
+Work in a worktree off main. Commit and open a PR. Don't push to main directly. Once the PR is open, settle the worktree, per **Settle each copy** in `../workflow/SKILL.md`.
 
 For a team, the pull request lists each rule with the members who showed it and where, then each question they disagree on. Point to a chat without quoting it. Ask every member for a review, and leave the pull request open until each has approved.
 

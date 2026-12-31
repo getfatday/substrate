@@ -2,6 +2,13 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:upgrade` in a repository that uses Substrate to bring its files up to date.
 
+## 0.12.1
+
+### Fixed
+
+- **Worktree cleanup no longer deletes work nobody saved.** A worktree that held only new files was marked safe to delete. Cleanup now holds back new files, commits on no branch and work done since the check, and shows you what would go before it asks.
+- **Skills clean up the copies they give their agents.** An agent removes a copy with nothing in it, and names each one it keeps and what it holds. You have nothing to do.
+
 ## 0.12.0
 
 ### New
