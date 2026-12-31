@@ -2,6 +2,12 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:upgrade` in a repository that uses Substrate to bring its files up to date.
 
+## 0.11.1
+
+### Fixed
+
+- **`/substrate:workflow` asks before it posts to team chat or updates a ticket.** It used to do both without asking. When you ask for a message or an update yourself, it goes ahead. Work you can undo and eval runs still go ahead without a question.
+
 ## 0.11.0
 
 ### New
