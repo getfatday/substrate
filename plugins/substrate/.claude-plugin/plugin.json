@@ -1,6 +1,6 @@
 {
   "name": "substrate",
-  "version": "0.10.3",
+  "version": "0.11.0",
   "description": "The Substrate plugin for Claude Code.",
   "author": {
     "name": "getfatday"

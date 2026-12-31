@@ -26,6 +26,9 @@ earlier one:
       "sections": [{"heading", "required"?, "about"?, "file"?, "kind"?}, ...],   file and kind: a facet
       "lifecycle": {"field"?: "status", "start": [...], "moves": [{"from", "to", "when"?}, ...]},
       "hooks": [{"from", "to", "hook", "does"?, "skill"?, "message"?}, ...],     on lifecycle moves
+      "good": "Optional: what a good file lets its reader do, in one line",
+      "lessons": [{"do", "scar", "try"?, "ask"?}, ...],   what went wrong once and the rule it earned. The
+                                                       operations hold `do` alone; the rest stays here, to test it
       "scoped": [{"operation", "runs", "why"}, ...],   an operation that runs another playbook or principle
       "children": [{"name", "kind", "path"}, ...],
       "lines-max": 40,                                 the most body lines a file may run
@@ -137,6 +140,16 @@ class DefineError(Exception):
 
 
 @dataclass(frozen=True)
+class Lesson:
+    """A rule that a real failure earned, and how to see whether it holds."""
+
+    do: str  # what an agent reads
+    scar: str  # what went wrong before the rule
+    request: str = ""  # a request that brought the failure out
+    ask: str = ""  # a question on the file whose yes means that the rule held
+
+
+@dataclass(frozen=True)
 class Answers:
     kind: Kind
     files: tuple[str, ...]  # the collection globs, in the order the manifest binds them
@@ -153,6 +166,8 @@ class Answers:
     writer: str = ""  # the playbook that writes a file of the kind, which create names first (M4); found() resolves it
     template: str = ""  # the file the create template is, from the host's root or its library; found() reads its text
     template_text: str = ""
+    good: str = ""  # what a good file lets its reader do
+    lessons: tuple[Lesson, ...] = ()
     by_name: bool = False  # its operations check a file with `check --as`, wherever it sits: a library kind, whose globs are a host's defaults (D151)
 
 
@@ -264,7 +279,7 @@ def parse_answers(data: object, manifest: Manifest, reserve: bool = True, hosted
     `reserve`, a new kind may not take a name `reserved` refuses; Substrate's own kinds pass False.
     `hosted` holds the globs other kinds' children bind to this kind (`hosted()`), which `files`
     need not list."""
-    top = _take(data, "answers", {"name": str, "extends": str, "display": str, "description": str, "purpose": str, "format": str, "writer": str, "template": str, "files": object, "lines-max": int, "rules": list, "naming": str, "triggers": list, "fields": list, "sections": list, "lifecycle": dict, "hooks": list, "scoped": list, "children": list, "mode": str, "phases": list, "typed": bool}, ("name", "description"))
+    top = _take(data, "answers", {"name": str, "extends": str, "display": str, "description": str, "purpose": str, "format": str, "writer": str, "template": str, "files": object, "lines-max": int, "rules": list, "naming": str, "triggers": list, "fields": list, "sections": list, "lifecycle": dict, "hooks": list, "scoped": list, "children": list, "mode": str, "phases": list, "typed": bool, "good": str, "lessons": list}, ("name", "description"))
     name = top["name"]
     if not bind.NAME.fullmatch(name):
         raise DefineError(f"name `{name}` must be kebab case, such as decision-record")
@@ -423,6 +438,13 @@ def parse_answers(data: object, manifest: Manifest, reserve: bool = True, hosted
         kind = Kind(name, description, tuple(fields), tuple(sections), rules=tuple(rules), lifecycle=lifecycle, triggers=triggers, mode=mode, phases=tuple(phases), hooks=tuple(hooks), scoped=tuple(scoped), children=tuple(children), display=_line(top.get("display", ""), "display") if "display" in top else "", format=format, lines_max=lines_max, extends=extends)
     except ValueError as e:
         raise DefineError(str(e)) from None
+    lessons = []
+    for i, row in enumerate(top.get("lessons", [])):
+        where = f"lessons[{i}]"
+        r = _take(row, where, {"do": str, "scar": str, "try": str, "ask": str}, ("do", "scar"))
+        if ("try" in r) != ("ask" in r):
+            raise DefineError(f"{where}: `try` and `ask` go together, the request that brings the failure out and the question that finds it")
+        lessons.append(Lesson(*(_line(r[k], f"{where}.{k}") if k in r else "" for k in ("do", "scar", "try", "ask"))))
     purpose = " ".join(top.get("purpose", "").split())
     if not files and (kind.children or kind.facets):
         raise DefineError("a kind with no `files` has no children or facets: they are placed from the folder its files sit in")
@@ -430,7 +452,7 @@ def parse_answers(data: object, manifest: Manifest, reserve: bool = True, hosted
     template = _line(top["template"], "template") if "template" in top else ""
     if template and kind.format is Format.TSV:
         raise DefineError("template is for a markdown kind; a tsv kind's template is its header row")
-    return Answers(kind, files, paths, _line(top.get("naming", ""), "naming") if "naming" in top else "", purpose, field_notes, section_notes, move_notes, tuple(warnings), writer=writer, template=template, typed=top.get("typed", False), discriminator=manifest.discriminator)
+    return Answers(kind, files, paths, _line(top.get("naming", ""), "naming") if "naming" in top else "", purpose, field_notes, section_notes, move_notes, tuple(warnings), writer=writer, template=template, typed=top.get("typed", False), discriminator=manifest.discriminator, good=_line(top["good"], "good") if "good" in top else "", lessons=tuple(lessons))
 
 
 def found(root: Path, a: Answers) -> Answers:
@@ -610,6 +632,13 @@ def _limits(k: Kind) -> list[str]:
     return out
 
 
+def _good(a: Answers) -> list[str]:
+    """What makes a good file, and the rules that failures earned, for the operations that write its text."""
+    if not (a.good or a.lessons):
+        return []
+    return ["## What makes a good one", "", *([a.good, ""] if a.good else []), *(f"- {lesson.do}" for lesson in a.lessons), *([""] if a.lessons else []), "## Steps", ""]
+
+
 def render_create(a: Answers) -> str:
     k = a.kind
     step, template = _template(a)
@@ -625,7 +654,7 @@ def render_create(a: Answers) -> str:
     if k.format is Format.MARKDOWN and a.files:
         steps.append("If the file's folder holds an `index.md`, add `- [<title>](<file name>)` for it under `## Contents` in its folder's `index.md`.")
     steps.append(f"Run `{_check(a)}` and fix each line it prints.")
-    lines = ([f"Follow `{a.writer}`, which writes this file. The steps below hold the file to its kind.", ""] if a.writer else []) + [f"# Create a {_lower(k.title)}", "", k.description, ""]
+    lines = ([f"Follow `{a.writer}`, which writes this file. The steps below hold the file to its kind.", ""] if a.writer else []) + [f"# Create a {_lower(k.title)}", "", k.description, "", *_good(a)]
     for n, text in enumerate(steps, 1):
         lines.append(f"{n}. {text}")
         if n == 2:
@@ -650,7 +679,7 @@ def render_edit(a: Answers) -> str:
             *([f"Fill every required column: {', '.join(required)}."] if required else []),
             f"Run `{_check(a)}` and fix each line it prints.",
         ]
-        lines = [f"# Edit a {_lower(k.title)}", "", "The columns and their meaning are in `create.md` beside this file.", ""]
+        lines = [f"# Edit a {_lower(k.title)}", "", "The columns and their meaning are in `create.md` beside this file.", "", *_good(a)]
         return "\n".join(lines + [f"{n}. {s}" for n, s in enumerate(steps, 1)]) + "\n"
     keys = [f for f in k.fields if f.source is Source.FRONTMATTER]
     steps = [f"Keep the frontmatter to these fields: {', '.join(f'`{f.name}`' for f in keys)}. `check` refuses any other key." if keys else "Add no frontmatter. `check` refuses any key."]
@@ -672,7 +701,7 @@ def render_edit(a: Answers) -> str:
     if k.lifecycle:
         steps.append(f"Leave `{k.lifecycle.field}` alone. To change it, follow `transition.md` beside this file.")
     steps.append(f"Run `{_check(a)}` and fix each line it prints.")
-    lines = [f"# Edit a {_lower(k.title)}", "", f"The fields, sections and their meaning are in `create.md` beside this file.", ""]
+    lines = [f"# Edit a {_lower(k.title)}", "", f"The fields, sections and their meaning are in `create.md` beside this file.", "", *_good(a)]
     return "\n".join(lines + [f"{n}. {s}" for n, s in enumerate(steps, 1)]) + "\n"
 
 

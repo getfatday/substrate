@@ -2,6 +2,13 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:upgrade` in a repository that uses Substrate to bring its files up to date.
 
+## 0.11.0
+
+### New
+
+- **The skill of a document type can learn from its mistakes.** When a file comes out wrong, say so to `/substrate:define`, or run `/reflect`. The mistake goes into the type's answers as a lesson, with a request that repeats it, and the skill is written again with the new rule. In our test on decision records, the repaired skill passed every check and the old one passed 68%.
+- **A new decision record can start as accepted.** The example in `/substrate:define` made every record start as proposed, even for a decision already made, and it gave a `rejected` status that no move reached. If you made a decision-record type from it, add `"accepted"` to `start` in `.substrate/kinds/<name>/answers.json` and run `/substrate:define --regenerate <name>`.
+
 ## 0.10.3
 
 ### Fixed

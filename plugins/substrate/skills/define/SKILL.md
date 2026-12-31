@@ -13,6 +13,7 @@ You interview the user about one kind of file, then run the generator. The gener
 - A new name, or none: define a kind, from "Before the first question" on.
 - A kind the manifest already registers, or `--regenerate <name>`: run the generator again on `.substrate/kinds/<name>/answers.json`, from step 2 of "Write the answers and run the generator". With no answers file, rebuild the answers from the kind's definition and its operations, show them, and write them first. Report what changed: the fields, sections, moves, hooks, children, facets and logic file the new kind has that the old one did not, and the reverse. A file a person edited is a `conflict`, and the run writes nothing: show the user both copies and ask which to keep. The generator never overwrites an edit it has not been shown.
 - A type the document plugin defines, `.config/documents/types/<name>.md`, that the manifest does not register: generate the kind from that definition, as "From the document plugin's type" says. The definition is the user's answers, so there is no interview and no draft to confirm.
+- A file of a kind came out wrong, or a person says what is wrong with the files a kind's skill writes: follow "Learn from a mistake".
 - `migrate`, or a request to move every type the document plugin defines onto Substrate: follow "Migrate a document-plugin host".
 - `init`: set Substrate up, as step 1 below does. If `.substrate/manifest.md` exists already, say Substrate is already set up there, and change nothing.
 
@@ -60,8 +61,10 @@ Run the steps in order, one message each. Skip a step the user already answered.
 	```
 
 	Say which states are final. A status is a required `enum` field whose values are the states. Then ask whether a move needs a check first, such as "every required section holds text before review", or something done after it. Draft each as a hook: a `guard` with the message a refusal shows, an `action` with the skill it runs, or a `notify` that says whom to tell. `*` as the `from` reaches every move into a state.
+	A start is each state that a new file may be written in. A record of something that has already happened starts where it stands, so a decision that was made may start at `accepted`. With one start, the skill writes that state every time.
 5. **Creation.** Say how a new file is written: from a `template`, the default, or `conversational`, by asking a few phases in order before the template is filled. Propose the phases for a conversational kind, each with what it asks.
-6. **Write it.** Show the whole draft in one compact message: the name, the triggers, the glob, both tables, the links and children, the lifecycle and the creation mode. End with "Reply yes to write it, or tell me what to change."
+6. **What goes wrong.** Ask for one file of this kind that let somebody down, and what was wrong with it. Each answer is a lesson, as "Learn from a mistake" says. With none, leave `lessons` out. Never make one up.
+7. **Write it.** Show the whole draft in one compact message: the name, the triggers, the glob, both tables, the links and children, the lifecycle and the creation mode. End with "Reply yes to write it, or tell me what to change."
 
 Keep each message under about 25 lines. Use tables and arrows, not paragraphs.
 
@@ -104,10 +107,14 @@ A log a helper appends to, one record per row, is a tsv kind: `"format": "tsv"`,
 	    {"heading": "Context", "required": true, "about": "Why a decision is needed now."},
 	    {"heading": "Alternatives", "about": "The options we did not take."}
 	  ],
+	  "lessons": [
+	    {"do": "Give the reason each other option lost.", "scar": "Nobody knew why SQLite lost, so a new colleague proposed it again.", "try": "Record the decision from notes/cache.md.", "ask": "Does it say why each other option lost?"}
+	  ],
 	  "lifecycle": {
-	    "start": ["proposed"],
+	    "start": ["proposed", "accepted"],
 	    "moves": [
 	      {"from": "proposed", "to": "accepted", "when": "The deciders agreed."},
+	      {"from": "proposed", "to": "rejected", "when": "The deciders said no."},
 	      {"from": "accepted", "to": "superseded", "when": "Set superseded-by to the newer record."}
 	    ]
 	  }
@@ -115,6 +122,8 @@ A log a helper appends to, one record per row, is a tsv kind: `"format": "tsv"`,
 	```
 
 	`display` sets how titles name the kind, such as `"Meeting Note"`; without it they read the name in words. `"extends": "plan"` makes the kind an extension of a kind the host registers: it keeps that kind's checks and steps, gets no steps of its own, and its fields and sections are only what it adds. The script refuses a new kind whose name a command reaches first, and names `local-<name>` in its message. A glob in `files` may be `{"glob": "runbooks/*/*.md", "path": "runbooks/{category}/{name}.md"}`, the path a new file takes from its fields, in place of `naming`. A kind with a lifecycle may add `"hooks": [{"from": "proposed", "to": "accepted", "hook": "guard", "does": "every required section holds text", "message": "Fill in every section first."}]`. A kind that hosts other kinds' files beside each instance adds `"children": [{"name": "notes", "kind": "note", "path": "./notes/{title}.md"}]`, and a section that may move to its own file adds `"file": "./evidence.md"` and its `"kind"`. A kind written by asking adds `"mode": "conversational"` and `"phases": [{"phase": "context", "asks": "Why is a decision needed now?"}]`. An operation that runs a different playbook or principle from the one that writes the file adds `"scoped": [{"operation": "transition to accepted", "runs": "skills/principle-prove-it-works/SKILL.md", "why": "the evidence is checked first"}]`: the operation's first word is one of the kind's operations or the routes `store`, `list`, `get` and `validate`, and `runs` is a path from the repository's root or its library copy, or a skill's bare name. A hook's `skill` is found the same way. A file a playbook writes wherever its run puts it, outside the repository too, takes no `files`: no collection binds it, `naming` says where it goes by default, and its operations check one with `check --as <name> <file>`. `"template": "skills/workflow/templates/plan.md"` makes a file the create template, found as `writer` is. A kind whose files a playbook writes adds `"writer": "skills/workflow/playbooks/multi-phase-plan.md"`, the playbook's path from the repository's root or its library copy: the create operation names it once, as its first line, where the repository finds it. `"lines-max": 40` caps a file's body at 40 lines, and `"rules": ["section-order", "sections-closed"]` holds a file's sections to the table's order and to no other `##` heading. `library/kinds/kind.md` describes each.
+
+	`"good"` is one line on what a good file lets its reader do. `lessons` holds the rules that mistakes earned. The create and edit operations show `good` and each `do`. `scar`, `try` and `ask` stay in the answers.
 
 	Leave out `lifecycle` when the file has no status. Leave out `triggers` and the name alone finds the kind. `required` defaults to false. Every text value is one line without `|`. `files` lists every glob of the kind, each once; the generator adds the ones the manifest lacks to its Collections, in that order. It adds a row for each child's path too, from the folder the kind's files sit in, so a file created there is checked, and writes an `index.md` with an empty `## Contents` section in each folder a glob names, unless one is there; the manifest's `ignore` list keeps that index from being checked as a file of the kind.
 2. Run `python3 scripts/run.py define .substrate/kinds/<name>/answers.json` from the repository root. `scripts/run.py` is in this skill's folder.
@@ -139,6 +148,18 @@ A log a helper appends to, one record per row, is a tsv kind: `"format": "tsv"`,
 	```
 
 	Then offer to create the first file with `/<name> create`. To create it, follow `.substrate/kinds/<name>/create.md`, then run the check that file names.
+
+## Learn from a mistake
+
+A kind's operations are generated, so an edit to them is lost or becomes a conflict. The repair goes into `.substrate/kinds/<name>/answers.json`.
+
+1. Read the file that went wrong, the request behind it, and `create.md`. Find what let the mistake through: a wrong start, a missing field or section, an `about` that misleads, or nothing at all.
+2. Fix the cause where the answers hold it. A field, a start or a check beats a sentence. When only a sentence can help, add a lesson: `do`, the rule in one or two sentences, `scar`, what went wrong this time, `try`, a request that brings the mistake out, and `ask`, a question on the file whose yes means that the rule held. A mistake that a lesson already covers changes that lesson and adds none. Word `good` and `do` as `references/how-a-rule-reads.md` says.
+3. See it fail first. Before you run the generator, give `try` to a fresh agent in a copy of the repository, and answer `ask` on the file it writes. A yes means that the request does not bring the mistake out, so make it harder. After two tries that pass, say that you could not repeat the mistake, and ask whether to keep the lesson.
+4. Run the generator, and give the same `try` to another fresh agent. Then do the same with the `try` of each older lesson that the change touches.
+5. Report the mistake, what changed in the answers, and the answer to `ask` before and after. One run each way is a sign and no proof, so say how many you ran.
+
+Take a lesson out when its `try` passes without it.
 
 ## The root document
 

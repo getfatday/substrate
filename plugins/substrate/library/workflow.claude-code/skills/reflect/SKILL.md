@@ -16,6 +16,6 @@ Keep a finding only if it will still hold in six months, would change what a fut
 
 Present Accepted (problem, proposal, skill, and the test for a review's finding), Rejected (reason) and Backlog, and wait for approval before editing any skill.
 
-A finding about the files of one kind belongs to that kind, not to a skill. Find the kind in the kinds index, `.substrate/index.md`, and show its destination beside the kind's definition: `.substrate/kinds/<kind>/playbooks/` for a procedure, `.substrate/kinds/<kind>/principles/` for a rule. That folder is the repository's own, so edit it in place.
+A finding about the files of one kind belongs to that kind, not to a skill. Find the kind in the kinds index, `.substrate/index.md`, and show its destination beside the kind's definition: `.substrate/kinds/<kind>/playbooks/` for a procedure, `.substrate/kinds/<kind>/principles/` for a rule. That folder is the repository's own, so edit it in place. A mistake in the files that a kind's generated operations write goes into the kind's answers, `.substrate/kinds/<kind>/answers.json`, when that file exists: propose the lesson with its `do`, `scar`, `try` and `ask`, and after approval have Substrate's `define` skill add it and write the kind again. This holds for a mistake the user names in so many words too.
 
 Never edit a skill under `plugins/cache/`. Before approval, show its destination, `.claude/skills/<skill>/` or `~/.claude/skills/<skill>/`. After approval, copy the skill folder there and edit the copy. Never open a PR or push.
