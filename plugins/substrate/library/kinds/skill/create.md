@@ -17,6 +17,7 @@ A skill folder. Its SKILL.md names the skill and when it runs, and the folder ho
    ```
 
 3. Run `python3 .substrate/substrate check --as skill <file>` and fix each line it prints.
+4. When agents tried the text as it now stands, run `python3 .substrate/substrate parts --tested "<where the runs are>" <file>`. After an edit that changes no meaning, run it with `--same "<why>"` instead. Record no test that did not run.
 
 ## Fields
 

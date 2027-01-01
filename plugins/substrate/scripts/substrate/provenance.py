@@ -250,6 +250,20 @@ def read(path: Path) -> Provenance | None:
     return split(path.read_text(encoding="utf-8"), path)[1]
 
 
+def peek(path: Path) -> Provenance | None:
+    """`read`, and None too for a file or a stamp that does not read."""
+    try:
+        return read(path)
+    except (StampError, OSError, UnicodeDecodeError):
+        return None
+
+
+def ours(path: Path) -> bool:
+    """Whether Substrate wrote the file, and the host has not taken it over."""
+    found = peek(path)
+    return found is not None and found.factory == "substrate" and found.tier is not Tier.DETACHED
+
+
 def digest(files: Mapping[str, bytes]) -> str:
     """One hash over an artifact's files, keyed by their paths inside it.
 

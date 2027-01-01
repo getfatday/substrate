@@ -18,7 +18,7 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
-from . import kindskill
+from . import bind, kindskill
 from .bind import display
 from .model import KIND, Instance, Kind, Manifest, Violation
 
@@ -41,7 +41,7 @@ RULES = ("index-stale", "budget-exceeded")
 
 def path(manifest: Manifest) -> Path:
     """The index beside its manifest: `manifest.md` gives `index.md`, `x.manifest.md` gives `x.index.md`."""
-    return manifest.path.with_name(manifest.path.name.removesuffix("manifest.md") + "index.md")
+    return bind.beside(manifest.path, "index.md")
 
 
 def _cell(text: str) -> str:

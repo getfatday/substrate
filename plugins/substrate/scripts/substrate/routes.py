@@ -22,7 +22,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import validate
+from . import bind, validate
 from .bind import display
 from .index import _row
 from .model import BUILTIN, Instance, Kind, Manifest, Role, Violation
@@ -58,7 +58,7 @@ class Route:
 
 def path(manifest: Manifest) -> Path:
     """The table beside its manifest: `manifest.md` gives `routes.md`, `x.manifest.md` gives `x.routes.md`."""
-    return manifest.path.with_name(manifest.path.name.removesuffix("manifest.md") + "routes.md")
+    return bind.beside(manifest.path, "routes.md")
 
 
 def split(prose: str) -> tuple[str, str, str]:

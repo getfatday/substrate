@@ -37,7 +37,9 @@ copy carries its own stamp. A run may name its targets for once (`targets`), in 
 
 `check` reports `trigger-shared` for a trigger two kinds list, or one that is the name of another skill
 a targeted harness lists, since the listing would then send the request to either, and `skills-unset`
-for a target adapter that names no `skills` folder, which no copy can reach.
+for a target adapter that names no `skills` folder, which no copy can reach. In a host whose manifest keeps
+a `## One-off skills` table it reports `skill-one-off` for a skill that opens by itself, comes from no
+kind or bundle of Substrate's and has no row there. A host with no such table hears nothing.
 """
 from __future__ import annotations
 
@@ -46,8 +48,8 @@ from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from . import adapt, bind, parse, validate
-from .model import ANY_KIND, BUILTIN_COMMANDS, FieldType, Format, HookKind, Kind, Manifest, OpPosition, Subscription, Violation, linked_from, reference
+from . import adapt, bind, parse, provenance, validate
+from .model import ANY_KIND, BUILTIN_COMMANDS, FieldType, Format, HookKind, Instance, Kind, Manifest, OpPosition, Subscription, Violation, linked_from, reference
 
 SOURCE = "scripts/substrate/kindskill.py"
 HOME = ".claude/skills"
@@ -64,7 +66,7 @@ OPERATIONS = (
 HOOKED = "with the hooks under `## Operation hooks`"
 FOLDERS = (("playbooks", "playbooks"), ("principles", "principles"))
 HIDE = "disable-model-invocation"
-RULES = ("trigger-shared", "skills-unset")
+RULES = ("trigger-shared", "skills-unset", "skill-one-off")
 HOOK_TABLES = (
     (HookKind.GUARD, "Guards", ("move", "condition", "on failure")),
     (HookKind.ACTION, "Actions", ("move", "does", "skill")),
@@ -397,6 +399,31 @@ def _folders(root: Path, manifest: Manifest) -> tuple[tuple[str, ...], list[Viol
     return tuple(dict.fromkeys(folders)), out
 
 
+def _made(kinds: dict[str, Kind], folders: Iterable[str]) -> set[str]:
+    """Where the kinds' own skills are."""
+    return {path(n, home) for n, k in kinds.items() if k.triggers for home in folders}
+
+
+def one_offs(root: Path, manifest: Manifest, kinds: dict[str, Kind], instances: Iterable[Instance]) -> dict[str, str]:
+    """Each skill that opens by itself and that neither a kind nor Substrate generates, with its path, by name: what the
+    harness lists here, and each skill the manifest binds elsewhere, such as a plugin's own."""
+    folders, _ = _folders(root, manifest)
+    made = _made(kinds, folders)
+    bound = {i.path: i for i in instances if i.kind in kinds and kinds[i.kind].is_a("skill") and i.frontmatter.get(HIDE) is not True}
+    found = {p: n for n, p in listed(root, folders).items()} | {p: str(i.frontmatter.get("name") or PurePosixPath(p).parent.name) for p, i in bound.items()}
+    return {n: p for p, n in sorted(found.items()) if p not in made and not provenance.ours(root / p)}
+
+
+def untyped(root: Path, manifest: Manifest, kinds: dict[str, Kind], instances: Iterable[Instance]) -> list[Violation]:
+    """`skill-one-off`, in a host whose manifest has a `## One-off skills` table: a skill that opens by
+    itself, comes from no kind and is not in the table, and a row for one that is gone."""
+    if manifest.one_offs is None:
+        return []
+    found, file = one_offs(root, manifest, kinds, instances), bind.display(manifest.path, root)
+    out = [Violation(p, "skill-one-off", f"`{n}` opens by itself and comes from no type, so nothing keeps its words apart from the others or its text up to date", f"define a type that generates it, hide it with `{HIDE}: true`, or add it to `## One-off skills` in {file} with the reason") for n, p in found.items() if n not in manifest.one_offs]
+    return out + [Violation(file, "skill-one-off", f"`{n}` is in `## One-off skills`, and no such skill opens by itself", "take its row out") for n in manifest.one_offs if n not in found]
+
+
 def violations(root: Path, manifest: Manifest, kinds: dict[str, Kind]) -> list[Violation]:
     """`trigger-shared`: a trigger two kinds list, or one that names another skill the harness lists."""
     named = sorted(n for n, k in kinds.items() if k.triggers)
@@ -411,7 +438,7 @@ def violations(root: Path, manifest: Manifest, kinds: dict[str, Kind]) -> list[V
             first = owner.setdefault(validate.key(t), name)
             if first != name:
                 out.append(Violation(file, "trigger-shared", f"trigger `{t}` is in the skills of both `{first}` and `{name}`, so a request that uses it could reach either", hint))
-    own = {path(n, home) for n in named for home in folders}  # a kind's skill is named by its kind's first trigger, which the loop above compares
+    own = _made(kinds, folders)  # a kind's skill is named by its kind's first trigger, which the loop above compares
     skills = {validate.key(n): (n, p) for n, p in listed(root, folders).items() if p not in own}
     for name in named:
         file = bind.display(manifest.kinds[name], root)

@@ -17,6 +17,7 @@ A subagent persona. It names its model, its tools and the skills it reads before
    ```
 
 3. Run `python3 .substrate/substrate check --as agent <file>` and fix each line it prints.
+4. When agents tried the text as it now stands, run `python3 .substrate/substrate parts --tested "<where the runs are>" <file>`. After an edit that changes no meaning, run it with `--same "<why>"` instead. Record no test that did not run.
 
 ## Fields
 

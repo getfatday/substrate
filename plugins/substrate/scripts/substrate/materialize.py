@@ -416,10 +416,7 @@ def own_kinds(host: Path, manifest: Manifest | None) -> dict[str, str]:
 
 
 def _from_library(path: Path, name: str) -> bool:
-    try:
-        stamp = provenance.read(path)
-    except (StampError, OSError, UnicodeDecodeError):
-        return False
+    stamp = provenance.peek(path)
     return stamp is not None and stamp.source == f"library/kinds/{name}.md"
 
 
@@ -541,15 +538,6 @@ def _index_of(glob: str) -> str | None:
     return f"{folder}/README.md" if folder.startswith(SKILLS_HOME + "/") else folder_index(glob)
 
 
-def _ours(path: Path) -> bool:
-    """Whether Substrate wrote the file, and the host has not taken it over."""
-    try:
-        stamp = provenance.read(path)
-    except (StampError, OSError, UnicodeDecodeError):
-        return False
-    return stamp is not None and stamp.factory == "substrate" and stamp.tier is not Tier.DETACHED
-
-
 def defaults(host: Path, have: Manifest | None, kinds: list[str]) -> tuple[list[tuple[str, str]], list[str]]:
     """The default collections of the workflow kinds in `kinds` that the host's manifest `have`
     lacks, and the folder indexes its ignore list needs for them (D151). Each kind's globs are the
@@ -560,7 +548,7 @@ def defaults(host: Path, have: Manifest | None, kinds: list[str]) -> tuple[list[
     globs = [(g, k) for g, k in globs if have is None or not bind.placed(have, define._sample(g))]
     if not globs:
         return [], []
-    held = [p for p, _ in bind.walk(host, [bind.glob_regex(g) for g in (have.ignore if have else ())], (".md", ".tsv")) if not _ours(host / p)]
+    held = [p for p, _ in bind.walk(host, [bind.glob_regex(g) for g in (have.ignore if have else ())], (".md", ".tsv")) if not provenance.ours(host / p)]
     add = [(g, k) for g, k in globs if not any(bind.binds(bind.glob_regex(g), g, p) and not ((i := _index_of(g)) and bind.glob_regex(i).fullmatch(p)) for p in held)]
     if ("agent" in {k for _, k in add}) and "skill" not in {k for _, k in add} and not (have and bind.placed(have, define._sample(f"{SKILLS_HOME}/*/SKILL.md"))):
         add = [(g, k) for g, k in add if k != "agent"]  # an agent names the skill it reads first, which `check` finds only once skills are bound

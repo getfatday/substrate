@@ -18,6 +18,7 @@ An entry playbook. It names the outcome its runner owns and ends with what the r
    ```
 
 3. Run `python3 .substrate/substrate check --as playbook <file>` and fix each line it prints.
+4. When agents tried the text as it now stands, run `python3 .substrate/substrate parts --tested "<where the runs are>" <file>`. After an edit that changes no meaning, run it with `--same "<why>"` instead. Record no test that did not run.
 
 ## Fields
 

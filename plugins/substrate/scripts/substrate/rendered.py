@@ -45,7 +45,7 @@ def path(manifest: Manifest, adapter: adapt.Adapter) -> Path:
     """The folder beside the manifest: `x.manifest.md` and adapter `a` give `x.a/`."""
     if not adapter.name or "/" in adapter.name or adapter.name in (".", ".."):
         raise adapt.RenderError(f"the adapter name `{adapter.name}` cannot name a folder")
-    return manifest.path.with_name(manifest.path.name.removesuffix("manifest.md") + adapter.name)
+    return bind.beside(manifest.path, adapter.name)
 
 
 def adapters(manifest: Manifest) -> list[adapt.Adapter]:

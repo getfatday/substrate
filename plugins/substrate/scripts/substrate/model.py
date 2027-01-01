@@ -257,6 +257,9 @@ class Hook:
             raise ValueError(f"{where}: only a guard takes a message")
 
 
+WRITER = "Follow `{}`, which writes this file."  # how a create.md names the playbook that writes its file (define.py), which parts.py reads back
+
+
 def reference(cell: str) -> str:
     """The path a Hooks `skill` cell or a Scoped `runs` cell names: its first token (D99)."""
     return cell.split(maxsplit=1)[0] if cell.strip() else ""
@@ -520,6 +523,11 @@ class Kind:
         """Whether a file of this kind fills a link to `name`: the kind itself, one it extends, or ANY_KIND."""
         return name in (self.name, ANY_KIND) or name in self.ancestors
 
+    @property
+    def is_text(self) -> bool:
+        """Whether an agent follows its files: a kind in TEXT_KINDS, or one that extends it."""
+        return not {self.name, self.extends, *self.ancestors}.isdisjoint(TEXT_KINDS)
+
 
 def linked_from(kinds: dict[str, Kind], name: str) -> tuple[tuple[str, Relationship], ...]:
     """Each kind with a link field an instance of `name` can fill, one whose target is `name` or a
@@ -585,6 +593,7 @@ class Manifest:
     targets: tuple[Path, ...] = ()  # adapter files: the harnesses every playbook must render for
     name: str = ""  # the host's name; its router skill takes it, such as /vault (materialize.py). Empty: workflow
     caps: Caps = Caps()
+    one_offs: dict[str, str] | None = None  # each skill that opens by itself and comes from no type, with why; None when the host keeps no such list
 
 
 @dataclass(frozen=True)
@@ -688,6 +697,7 @@ MANIFEST = Kind(
         *(Field(key, FieldType.NUMBER) for key in CAPS),
         Field("collections", FieldType.RECORD, required=True, source=Source.TABLE, pattern="Collections"),
         Field("kinds", FieldType.RECORD, required=True, source=Source.TABLE, pattern="Kinds"),
+        Field("one-off skills", FieldType.RECORD, source=Source.TABLE, pattern="One-off skills"),
     ),
     rules=("field-required", "field-type", "field-unknown"),
 )

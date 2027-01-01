@@ -70,6 +70,7 @@ PARSE_HINTS = {
 COLUMNS = {
     "Fields": (("name", "type"), ("required", "source", "pattern", "target", "values", "default")),
     "Sections": (("heading",), ("required", "file", "kind")),
+    "One-off skills": (("skill", "why"), ()),
     "Lifecycle": (("from", "to"), ()),
     "Hooks": (("from", "to", "hook"), ("does", "skill", "message")),
     "Children": (("name", "kind", "path"), ()),
@@ -123,6 +124,11 @@ def placed_by(glob: str, path: str) -> bool:
     the path with each `{field}` as one folder-free word matches it."""
     sample = re.sub(r"\{[^{}/]+\}", "x", path)
     return not re.search(r"[{}]", sample) and glob_regex(glob).fullmatch(sample) is not None
+
+
+def beside(manifest: Path, name: str) -> Path:
+    """The file or folder `name` beside a manifest: `manifest.md` gives `name`, `x.manifest.md` gives `x.name`."""
+    return manifest.with_name(manifest.name.removesuffix("manifest.md") + name)
 
 
 def display(path: Path, root: Path) -> str:
@@ -223,6 +229,15 @@ def load_manifest(path: Path, root: Path, text: str | None = None, pending: Cont
     host = f.get("name", "")
     if host and not NAME.fullmatch(host):
         return bad(f"`name` is `{host}`; the host's router skill takes it, so it must be kebab case, such as vault")
+    one_offs = None
+    if "one-off skills" in f:
+        problem = _columns(f["one-off skills"], "One-off skills")
+        if problem:
+            return bad(problem)
+        one_offs = {row["skill"]: row["why"] for row in f["one-off skills"]}
+        bare = next((s for s, why in one_offs.items() if not why), None)
+        if bare:
+            return bad(f"one-off skill `{bare}` gives no reason")
     kinds: dict[str, Path] = {}
     for row in f["kinds"]:
         name, file = row["name"], (path.parent / row["path"]).resolve()
@@ -256,7 +271,7 @@ def load_manifest(path: Path, root: Path, text: str | None = None, pending: Cont
         caps = Caps(**{attr: f[key] for key, attr in CAPS.items() if key in f})
     except ValueError as e:
         return bad(str(e))
-    return Manifest(path, f["discriminator"], collections, tuple(f.get("ignore", [])), kinds, f.get("budget"), targets, host, caps), []
+    return Manifest(path, f["discriminator"], collections, tuple(f.get("ignore", [])), kinds, f.get("budget"), targets, host, caps, one_offs), []
 
 
 def load_targets(manifest: Manifest, root: Path, kinds: dict[str, Kind], instances: list[Instance]) -> tuple[list[Instance], list[Violation]]:

@@ -1,0 +1,195 @@
+"""`substrate parts`: how the pieces of a repository fit together now, worked out from its types each time it is asked.
+
+    parts [PATH ...]                     each type, the words that open it, its skill, the playbook its steps come from,
+                                         its files, and each text for agents whose last test no longer counts
+    parts --tested WHERE PATH ...        these texts were tried as they stand. WHERE is the page, or a few words on it
+    parts --same WHY PATH ...            what changed since alters no meaning, so the last test stands
+
+Only a test is written down, in `tested.json` beside the manifest, since no file can show it. A text for agents is a
+file of a kind in TEXT_KINDS or of one that extends it, and that Substrate did not write: what it generates is as good
+as its source, which is where a change goes. Its test stops counting when its words change, or when a rule
+of its type's playbook does. A rule is a paragraph, a step or a row, so the list names the one that changed. An edit
+alone never brings a text up to date (docs/research/architecture.md).
+
+It fails nothing and `check` does not run it: a new rule flags every text at once, and a person picks which to try
+again. It calls no model and cannot tell whether a test was good.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import sys
+from collections.abc import Iterable, Mapping, Set
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path, PurePosixPath
+
+from . import kindskill, provenance, validate
+from .bind import beside, display
+from .model import WRITER, Instance, Kind, Manifest, reference
+
+WRITTEN = re.compile(r"\A" + re.escape(WRITER).replace(r"\{\}", "([^`]+)"))
+
+
+@dataclass(frozen=True)
+class Part:
+    """One type, and what hangs on it. Every path is from the root."""
+
+    kind: Kind
+    skill: str | None  # the skill its words open, when it is there
+    steps: tuple[str, ...]  # the playbooks its operations run
+    globs: tuple[str, ...]
+    files: tuple[str, ...]
+    texts: tuple[str, ...]  # those of its files that an agent follows and that someone wrote here
+
+
+def parts(root: Path, manifest: Manifest, kinds: Mapping[str, Kind], instances: Iterable[Instance]) -> list[Part]:
+    """Each type the manifest registers, by name."""
+    held: dict[str, list[str]] = {}
+    for i in instances:
+        held.setdefault(i.kind, []).append(i.path)
+    out = []
+    for name, kind in sorted(kinds.items()):
+        skill, files = kindskill.path(name), sorted(held.get(name, ()))
+        named = [reference(row.runs) for row in kind.scoped]
+        folders = kindskill.sources(root, manifest, kind)
+        if "create.md" in folders and (m := WRITTEN.match((root / folders["create.md"] / "create.md").read_text(encoding="utf-8"))):
+            named.insert(0, m[1])
+        steps = dict.fromkeys(found for n in named if (found := validate.find(root, n.removeprefix(validate.LIBRARY_COPY + "/"))) and found.endswith(".md"))
+        out.append(Part(kind, skill if kind.triggers and (root / skill).is_file() else None, tuple(steps),
+                        kindskill.files(manifest, name), tuple(files), tuple(f for f in files if not provenance.ours(root / f)) if kind.is_text else ()))
+    return out
+
+
+def digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
+def rules(text: str) -> dict[str, str]:
+    """Each rule of a playbook: its hash, and how it opens."""
+    lines = text.splitlines()
+    return {digest(line): " ".join(line.split()[:8]) for line in lines if line.strip() and not line.startswith(("#", "```"))}
+
+
+def words(root: Path, path: str, typed: Set[Path]) -> str:
+    """The hash of a text: the file, and for a skill each Markdown file of its folder that is no file of a type itself."""
+    files = [root / path]
+    if PurePosixPath(path).name == "SKILL.md":
+        files += sorted(f for f in (root / path).parent.rglob("*.md") if f not in typed and f != files[0])
+    return provenance.digest({f.relative_to(files[0].parent).as_posix(): provenance.normal(f.read_text(encoding="utf-8")).encode() for f in files})[len("sha256:"):][:12]
+
+
+@dataclass
+class Book:
+    """What was tested: a line for each text, and the rules of each playbook those tests were made under."""
+
+    path: Path
+    tests: dict[str, dict[str, str]]
+    rules: dict[str, dict[str, str]]
+
+    @classmethod
+    def beside(cls, manifest: Path) -> Book:
+        path = beside(manifest, "tested.json")
+        held = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+        return cls(path, held.get("tests", {}), held.get("rules", {}))
+
+    def save(self) -> None:
+        used = {row.get("rules") for row in self.tests.values()}
+        part = lambda rows: ",\n".join(f"    {json.dumps(k)}: {json.dumps(v, ensure_ascii=False)}" for k, v in sorted(rows.items()))
+        kept = {k: v for k, v in self.rules.items() if k in used}
+        self.path.write_text(f'{{\n  "rules": {{\n{part(kept)}\n  }},\n  "tests": {{\n{part(self.tests)}\n  }}\n}}\n', encoding="utf-8")
+
+
+@dataclass(frozen=True)
+class Text:
+    """A text for agents as it stands: the hash of its words, and the rules its type's playbooks hold."""
+
+    path: str
+    words: str
+    rules: Mapping[str, str]
+
+
+def texts(root: Path, found: Iterable[Part]) -> dict[str, Text]:
+    found = list(found)
+    typed = {root / f for p in found for f in p.files}
+    held = {s: rules((root / s).read_text(encoding="utf-8")) for p in found if p.texts for s in p.steps}
+    return {f: Text(f, words(root, f, typed), {h: r for s in p.steps for h, r in held[s].items()}) for p in found for f in p.texts}
+
+
+def behind(text: Text, book: Book) -> list[str] | None:
+    """Why a text's last test no longer counts, nothing when it does, and None when it has none."""
+    row = book.tests.get(text.path)
+    if row is None:
+        return None
+    out = ["its words changed"] if row["words"] != text.words else []
+    old = book.rules.get(row.get("rules", ""))
+    if old is None:
+        return [*out, "nobody kept which rules it was tested under"] if text.rules else out
+    gone, new = [old[h] for h in old if h not in text.rules], [text.rules[h] for h in text.rules if h not in old]
+    return out + [f"a rule {'changed' if r in new else 'went'}: {r} ..." for r in gone] + [f"a new rule: {r} ..." for r in new if r not in gone]
+
+
+def record(book: Book, chosen: Iterable[Text], today: str, tested: str = "", same: str = "") -> None:
+    """Write down a test, or that the last one stands. Raises ValueError for `same` on a text with no test."""
+    for t in chosen:
+        if not tested and t.path not in book.tests:
+            raise ValueError(f"{t.path} has no test on record, so none can stand")
+        version = digest("".join(sorted(t.rules)))
+        if t.rules:
+            book.rules[version] = dict(t.rules)
+        row = {"tested": tested, "on": today} if tested else {k: v for k, v in book.tests[t.path].items() if k in ("tested", "on")} | {"same": same}
+        book.tests[t.path] = row | {"words": t.words} | ({"rules": version} if t.rules else {})
+
+
+def lines(found: Iterable[Part], held: Mapping[str, Text], book: Book) -> list[str]:
+    """What `parts` prints: the map, then what it adds up to."""
+    out, counted, late, never = [], 0, 0, 0
+    for p in found:
+        out.append(p.kind.name + (f": say {', '.join(f'`{w}`' for w in p.kind.triggers)}" if p.kind.triggers else ""))
+        out += [f"  skill: {p.skill}"] if p.skill else []
+        out += [f"  steps from: {s}" for s in p.steps]
+        out.append(f"  files: {len(p.files) or 'none'}" + (f" in {', '.join(p.globs)}" if p.globs else "") + (f". {len(p.texts)} written here, the rest by Substrate" if p.kind.is_text and len(p.texts) < len(p.files) else ""))
+        for f in p.texts:
+            why, counted = behind(held[f], book), counted + 1
+            never += why is None
+            late += bool(why)
+            out += [f"  behind: {f}", *(f"    {w}" for w in why)] if why else []
+    return [*out, f"{counted} texts for agents. {counted - late - never} tested as they stand, {late} behind, {never} with no test on record."]
+
+
+def main(argv: list[str]) -> int:
+    from . import cli  # cli runs this module, so it is read only here
+
+    parser = argparse.ArgumentParser(prog="substrate parts", description="Show how the types, their skills, playbooks and files fit together, and which texts for agents to try again.")
+    parser.add_argument("paths", nargs="*", help="only the types of these files, or the texts a test is about")
+    parser.add_argument("--root", type=Path, default=Path.cwd(), help="the host repository (default: the current folder)")
+    parser.add_argument("--manifest", type=Path, help="the manifest (default: ROOT/.substrate/manifest.md)")
+    how = parser.add_mutually_exclusive_group()
+    how.add_argument("--tested", default="", metavar="WHERE", help="write down that these texts were tried as they stand, and where the test is")
+    how.add_argument("--same", default="", metavar="WHY", help="write down that the last test stands, and why")
+    args = parser.parse_args(argv)
+    root = args.root.resolve()
+    manifest = (args.manifest or root / ".substrate" / "manifest.md").resolve()
+    report = cli.check(root, manifest) if manifest.is_file() else None
+    if report is None or report.manifest is None:
+        print(f"substrate parts: no manifest at {manifest} that loads", file=sys.stderr)
+        return 2
+    found = parts(root, report.manifest, report.kinds, report.instances)
+    held, book = texts(root, found), Book.beside(manifest)
+    paths = [display((root / p).resolve(), root) for p in args.paths]
+    if args.tested or args.same:
+        unknown = next((p for p in paths if p not in held), None)
+        if unknown or not paths:
+            print(f"substrate parts: {f'{unknown} is no text for agents that a type holds' if unknown else 'name the texts'}", file=sys.stderr)
+            return 2
+        try:
+            record(book, [held[p] for p in paths], date.today().isoformat(), args.tested, args.same)
+        except ValueError as e:
+            print(f"substrate parts: {e}", file=sys.stderr)
+            return 2
+        book.tests = {p: row for p, row in book.tests.items() if p in held}
+        book.save()
+    print("\n".join(lines([p for p in found if not paths or set(paths) & set(p.files)], held, book)))
+    return 0

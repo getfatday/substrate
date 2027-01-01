@@ -8,6 +8,7 @@
 `python3 -m scripts.substrate.cli supersession scan|fix --portfolio ROOT [--type KIND]`   (supersession.py)
 `python3 -m scripts.substrate.cli contradiction --portfolio ROOT [...]`                   (contradiction.py)
 `python3 -m scripts.substrate.cli plan next|claim|land|release FILE [...]`                (steps.py)
+`python3 -m scripts.substrate.cli parts [PATH...] [--tested WHERE | --same WHY]`           (parts.py)
 `python3 -m scripts.substrate.cli inherit --marker FILE --portfolio ROOT [...]`           (inherit.py)
 
 `check` prints one line per violation (file, rule id, message, fix hint), then one per note, a
@@ -28,6 +29,7 @@ manifest's target adapters reads it, a folder per target beside the manifest (re
 `supersession` and `contradiction` are the lint skill's scanners, which its bundle's scripts run.
 `inherit` prints the fields a new file takes from its parent, for a kind's `After: create` hook.
 `plan` says which steps of a plan can start now, and records who holds each and where it landed.
+`parts` shows how the types, skills, playbooks and files fit together, and which texts to try again.
 `guard` reads its folder from CLAUDE_PROJECT_DIR, as Claude Code sets it for a hook, else the current
 folder.
 """
@@ -41,7 +43,7 @@ import traceback
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import adapt, behind, bind, bring_in, children, contradiction, enrich, githooks, guard, history, index, inherit, kindskill, provenance, rendered, routes, steps, supersession, validate
+from . import adapt, behind, bind, bring_in, children, contradiction, enrich, githooks, guard, history, index, inherit, kindskill, parts, provenance, rendered, routes, steps, supersession, validate
 from .model import ANY_KIND, BUILTIN, LIBRARY_KINDS, WORKFLOW_KINDS, Instance, Kind, Link, Manifest, Note, Violation
 
 
@@ -107,7 +109,7 @@ def check(root: Path, manifest_path: Path, paths: tuple[Path, ...] = (), base: s
     notes += [n for n in links if under(n.file)]
     picked = [i for i in instances if under(i.path)]
     reported = [v for v in scanned if v.rule_id == "collection-unmatched" or under(v.file)]
-    violations = found + unread + reported + unmatched + named + validate.validate(picked + targets, ctx) + index.violations(root, manifest, kinds, instances) + kindskill.violations(root, manifest, kinds) + routes.violations(root, manifest, kinds, instances) + rendered.violations(root, manifest, kinds, instances)
+    violations = found + unread + reported + unmatched + named + validate.validate(picked + targets, ctx) + index.violations(root, manifest, kinds, instances) + kindskill.violations(root, manifest, kinds) + kindskill.untyped(root, manifest, kinds, instances) + routes.violations(root, manifest, kinds, instances) + rendered.violations(root, manifest, kinds, instances)
     return Report(tuple(sorted(violations)), tuple(instances), tuple(validate.links(instances, ctx)), manifest, kinds, tuple(sorted(notes)))
 
 
@@ -170,10 +172,7 @@ def _clash(root: Path, manifest: Manifest, name: str) -> str | None:
 
 def _shipped(path: Path, name: str) -> bool:
     """Whether the file is the library's kind `name` as a host holds it: stamped from library/kinds/."""
-    try:
-        stamp = provenance.read(path)
-    except (provenance.StampError, OSError, UnicodeDecodeError):
-        return False
+    stamp = provenance.peek(path)
     return stamp is not None and stamp.source == f"library/kinds/{name}.md"
 
 
@@ -221,6 +220,8 @@ def main(argv: list[str] | None = None) -> int:
         return enrich.main(argv[1:])
     if argv[:1] == ["bring-in"]:  # its own flags, as the bring-in skill runs it
         return bring_in.main(argv[1:])
+    if argv[:1] == ["parts"]:
+        return parts.main(argv[1:])
     parser = argparse.ArgumentParser(prog="substrate", description="Check a repository's files against their kinds.")
     sub = parser.add_subparsers(dest="command", required=True)
     host = argparse.ArgumentParser(add_help=False)
@@ -242,6 +243,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("enrich", help="propose values for a kind's link fields, and apply the confirmed ones (enrich --help)")
     sub.add_parser("bring-in", help="make files written without Substrate files of a kind, with their content kept (bring-in --help)")
     sub.add_parser("plan", help="say which steps of a plan can start, and record who holds each and where it landed (plan --help)")
+    sub.add_parser("parts", help="show how the types, their skills, playbooks and files fit together, and which texts to try again (parts --help)")
     args = parser.parse_args(argv)
 
     manifest = args.manifest or args.root / ".substrate" / "manifest.md"

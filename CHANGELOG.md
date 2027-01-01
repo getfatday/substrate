@@ -2,6 +2,14 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:upgrade` in a repository that uses Substrate to bring its files up to date.
 
+## 0.16.0
+
+### New
+
+- **See how your repository fits together.** `python3 .substrate/substrate parts` prints each type, the words that open it, its skill, the playbook its steps come from and its files. It works this out from the files each time, so it cannot go stale.
+- **Know which texts for agents to try again.** After you try a skill, an agent, a playbook, a principle or a prompt, `parts --tested` records it. `parts` lists the text again once its words change or a rule in its playbook does, and names the rule. An edit alone does not clear it. The steps of the five types say when to run it.
+- **Keep one-off skills out, if you want to.** Add a `## One-off skills` table to your manifest, with a skill and a reason in each row. `check` then refuses any other skill that opens by itself and comes from no type. Skills that Substrate gave you need no row. Without the table it says nothing.
+
 ## 0.15.0
 
 ### New

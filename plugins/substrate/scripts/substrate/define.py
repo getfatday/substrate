@@ -99,7 +99,7 @@ from . import bind, index, kindskill, parse, provenance, validate
 from .adapt import RenderError
 from .children import child_glob, globs as child_globs
 from .cli import Report, check
-from .model import ANY_KIND, BUILTIN, BUILTIN_COMMANDS, LIBRARY_KINDS as SHIPPED_KINDS, Child, Collection, Field, FieldType, Format, Hook, HookKind, Kind, Lifecycle, Manifest, Mode, Phase, Scoped, Section, Source, TEXT_KINDS, folder_index, placeholders
+from .model import ANY_KIND, BUILTIN, BUILTIN_COMMANDS, LIBRARY_KINDS as SHIPPED_KINDS, Child, Collection, Field, FieldType, Format, Hook, HookKind, Kind, Lifecycle, Manifest, Mode, Phase, Scoped, Section, Source, TEXT_KINDS, WRITER, folder_index, placeholders
 from .provenance import Provenance, StampError, Tier
 
 SUBSTRATE = Path(__file__).resolve().parents[2]
@@ -648,6 +648,13 @@ def _good(a: Answers) -> list[str]:
     return ["## What makes a good one", "", *([a.good, ""] if a.good else []), *(f"- {lesson.do}" for lesson in a.lessons), *([""] if a.lessons else []), "## Steps", ""]
 
 
+def _tried(kind: Kind) -> list[str]:
+    """How a text for agents keeps its last test on record (parts.py)."""
+    if not kind.is_text:
+        return []
+    return ["When agents tried the text as it now stands, run `python3 .substrate/substrate parts --tested \"<where the runs are>\" <file>`. After an edit that changes no meaning, run it with `--same \"<why>\"` instead. Record no test that did not run."]
+
+
 def render_create(a: Answers) -> str:
     k = a.kind
     step, template = _template(a)
@@ -662,8 +669,8 @@ def render_create(a: Answers) -> str:
         steps = [f"Name the file: {a.naming or 'where the playbook that writes it puts it'}. No collection binds it, so it may sit anywhere, outside the repository too.", step]
     if k.format is Format.MARKDOWN and a.files and a.index:
         steps.append("If the file's folder holds an `index.md`, add `- [<title>](<file name>)` for it under `## Contents` in its folder's `index.md`.")
-    steps.append(f"Run `{_check(a)}` and fix each line it prints.")
-    lines = ([f"Follow `{a.writer}`, which writes this file. The steps below hold the file to its kind.", ""] if a.writer else []) + [f"# Create {_one(k.title)}", "", k.description, "", *_good(a)]
+    steps += [f"Run `{_check(a)}` and fix each line it prints.", *_tried(k)]
+    lines = ([f"{WRITER.format(a.writer)} The steps below hold the file to its kind.", ""] if a.writer else []) + [f"# Create {_one(k.title)}", "", k.description, "", *_good(a)]
     for n, text in enumerate(steps, 1):
         lines.append(f"{n}. {text}")
         if n == 2:
@@ -716,7 +723,7 @@ def render_edit(a: Answers) -> str:
             steps.append(f"`{f.name}` names {what}, without `.md`. A name that matches no file is reported by `check`.")
     if k.lifecycle:
         steps.append(f"Leave `{k.lifecycle.field}` alone. To change it, follow `transition.md` beside this file.")
-    steps.append(f"Run `{_check(a)}` and fix each line it prints.")
+    steps += [f"Run `{_check(a)}` and fix each line it prints.", *_tried(k)]
     lines = [f"# Edit {_one(k.title)}", "", f"The fields, sections and their meaning are in `create.md` beside this file.", "", *_good(a)]
     return "\n".join(lines + [f"{n}. {s}" for n, s in enumerate(steps, 1)]) + "\n"
 
