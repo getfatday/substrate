@@ -1,0 +1,11 @@
+{
+  "name": "prompt",
+  "description": "A prompt kept in a file, which a program or a person hands to an agent as its whole task.",
+  "writer": "skills/workflow/playbooks/authoring-a-skill.md",
+  "index": false,
+  "files": [
+    "prompts/*.md"
+  ],
+  "naming": "`prompts/<slug>.md` by default, or wherever the repository keeps its prompts",
+  "template": "library/kinds/prompt/template.md"
+}

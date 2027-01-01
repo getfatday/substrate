@@ -101,10 +101,10 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 
-from . import bind, cli, define, githooks, index, kindskill, parse, provenance, rendered
+from . import bind, cli, define, githooks, index, kindskill, parse, provenance, rendered, validate
 from .adapt import RenderError
 from .index import HIDE
-from .model import BUILTIN, SCHEMA_VERSION, WORKFLOW_KINDS, Manifest, folder_index
+from .model import BUILTIN, SCHEMA_VERSION, TEXT_KINDS, WORKFLOW_KINDS, Manifest, folder_index
 from .provenance import BUNDLE, Provenance, StampError, Tier
 from .validate import PATH
 
@@ -161,6 +161,7 @@ STARTER = ((f"{KINDS_HOME}/*.md", "kind"), (f"{SKILLS_HOME}/*/SKILL.md", "skill"
 # `${CLAUDE_PLUGIN_ROOT}/path` or `$CLAUDE_PLUGIN_ROOT/path`, the path optional.
 PLUGIN_ROOT = re.compile(r"\$\{?CLAUDE_PLUGIN_ROOT\}?(?:/((?:[\w.\-]+/)*[\w.\-]*))?")
 PLUGIN_ROOT_NAME = b"CLAUDE_PLUGIN_ROOT"
+QUIETED = re.compile(r"^triggers: .*\n|\n## Scoped\n(?:(?!## ).*\n)*", re.M)  # what a text kind with no skill leaves out
 # A bundle file whose name starts so is the bundle's own test, which a host does not take.
 TESTS = "test_"
 # A bundle's eval prompts, which a host takes with the rest of the bundle (R9) though no path names them.
@@ -334,8 +335,9 @@ def _plugin_root_error(where: str, token: str) -> MaterializeError:
     return MaterializeError(f"{where}: `${{CLAUDE_PLUGIN_ROOT}}/{token}` names no file a host can hold; name it from the bundle")
 
 
-def _kind(substrate: Source, path: Path, index: dict[Path, str]) -> Artifact:
-    """A library kind. A path its body names in Substrate becomes the host copy's path."""
+def _kind(substrate: Source, path: Path, index: dict[Path, str], quiet: Collection[str] = ()) -> Artifact:
+    """A library kind. A path its body names in Substrate becomes the host copy's path. One in
+    `quiet` loses its triggers and the playbooks its operations run, so it checks files and gets no skill."""
     where = f"{KINDS_HOME}/{path.name}"
 
     def name(token: str, plugin_root: bool) -> str | None:
@@ -345,14 +347,48 @@ def _kind(substrate: Source, path: Path, index: dict[Path, str]) -> Artifact:
         return index.get(target) if target else None
 
     a = Artifact(substrate, path.relative_to(SUBSTRATE).as_posix(), KINDS_HOME, path.name, Tier.MATERIALIZED)
-    a.files[path.name] = _rewrite(_text(path), where, name).encode()
+    a.files[path.name] = _rewrite(QUIETED.sub("", _text(path)) if path.stem in quiet else _text(path), where, name).encode()
     return a
 
 
-def operation_files(kind_files: list[Path]) -> list[Path]:
-    """The operations define wrote beside each workflow kind, library/kinds/<name>/*.md. Its answers
-    stay with the plugin: the host cannot regenerate a kind it did not define."""
-    return sorted(op for p in kind_files if p.stem in WORKFLOW_KINDS for op in p.with_suffix("").glob("*.md"))
+def operation_files(kind_files: list[Path], quiet: Collection[str] = ()) -> list[Path]:
+    """The operations define wrote beside each workflow kind and each text kind not in `quiet`,
+    library/kinds/<name>/. Its answers and its template stay with the plugin: the host cannot
+    regenerate a kind it did not define."""
+    named = {*WORKFLOW_KINDS, *TEXT_KINDS} - set(quiet)
+    return sorted(op for p in kind_files if p.stem in named for f, *_ in kindskill.OPERATIONS if (op := p.with_suffix("") / f).is_file())
+
+
+def quiet_kinds(host: Path, manifest: Manifest | None, name: str = "") -> dict[str, str]:
+    """Each text kind whose words the host uses already, with what uses them: a skill or a command of
+    its own, a kind of its own, or the host's name, which its router takes. Two skills for one word
+    would leave a request to chance, and the host's came first, so the library's stays out."""
+    ours = (host / KINDS_HOME).resolve()
+    own = {k: p for k, p in (manifest.kinds if manifest else {}).items() if not (p == ours / f"{k}.md" and (not p.is_file() or _from_library(p, k)))}
+    words = {validate.key(t): f"the kind `{k}`" for k, kind in (bind.load_kinds(manifest, host)[0] if own else {}).items() if k in own for t in (k, *kind.triggers)}
+    for file in sorted((host / SKILLS_HOME).glob("*/SKILL.md")) + sorted((host / ".claude/commands").glob("*.md")):
+        try:
+            stamp = provenance.read(file)
+        except (StampError, OSError, UnicodeDecodeError):
+            stamp = None
+        if stamp is None or stamp.source != kindskill.SOURCE:
+            words[validate.key(file.parent.name if file.name == BUNDLE else file.stem)] = f"`{bind.display(file, host)}`"
+    if name:
+        words[validate.key(name)] = "the name of this repository's router"
+    out = {}
+    for kind in TEXT_KINDS:
+        triggers = (parse.read_document(SUBSTRATE / "library" / "kinds" / f"{kind}.md").frontmatter or {}).get("triggers", [])
+        used = next((words[k] for t in triggers if (k := validate.key(t)) in words), None)
+        if used:
+            out[kind] = used
+    if "skill" in out:  # a principle is created by the steps of the skill it extends
+        out.setdefault("principle", out["skill"])
+    return out
+
+
+def quieted(quiet: Mapping[str, str]) -> list[str]:
+    """One line for each text kind whose skill stays out."""
+    return [f"{used} already answers to the word `{k}` here, so Substrate adds no `/{k}` skill. Its checks still work, as `check --as {k} <file>`" for k, used in sorted(quiet.items())]
 
 
 def _operation(substrate: Source, path: Path) -> Artifact:
@@ -372,6 +408,10 @@ def own_kinds(host: Path, manifest: Manifest | None) -> dict[str, str]:
         if path is None or path == ours and (not path.is_file() or _from_library(path, name)):
             continue
         out[name] = bind.display(path, host)
+    for name in TEXT_KINDS:  # one the host defined where the library's would go; one it keeps elsewhere leaves the library's be
+        path = manifest.kinds.get(name) if manifest is not None else None
+        if path is not None and path == (host / KINDS_HOME / f"{name}.md").resolve() and path.is_file() and not _from_library(path, name):
+            out[name] = bind.display(path, host)
     return out
 
 
@@ -397,7 +437,7 @@ def clashes(own: Mapping[str, str]) -> list[str]:
     `check --as` reads a file against the host's kind, and no playbook writes one."""
     return [
         f"the host registers its own kind `{n}`, {path}, so the library's is not registered: `check --as {n}` notes each file and checks nothing, and the playbook that writes one goes on without the check"
-        for n, path in sorted(own.items()) if n in WORKFLOW_KINDS
+        for n, path in sorted(own.items()) if n in (*WORKFLOW_KINDS, *TEXT_KINDS)
     ]
 
 
@@ -501,23 +541,34 @@ def _index_of(glob: str) -> str | None:
     return f"{folder}/README.md" if folder.startswith(SKILLS_HOME + "/") else folder_index(glob)
 
 
+def _ours(path: Path) -> bool:
+    """Whether Substrate wrote the file, and the host has not taken it over."""
+    try:
+        stamp = provenance.read(path)
+    except (StampError, OSError, UnicodeDecodeError):
+        return False
+    return stamp is not None and stamp.factory == "substrate" and stamp.tier is not Tier.DETACHED
+
+
 def defaults(host: Path, have: Manifest | None, kinds: list[str]) -> tuple[list[tuple[str, str]], list[str]]:
     """The default collections of the workflow kinds in `kinds` that the host's manifest `have`
     lacks, and the folder indexes its ignore list needs for them (D151). Each kind's globs are the
     `files` of its answers, which define renders into the kind. A glob is left out when the manifest
     binds or ignores its files already, or when a file the host holds would bind to it, its folder
-    index aside: binding never types a file the host had (D89)."""
+    index aside: binding never types a file the host had (D89). Substrate's own files do not count."""
     globs = [(g, k) for k in kinds for g in json.loads((SUBSTRATE / "library" / "kinds" / k / "answers.json").read_text(encoding="utf-8")).get("files", [])]
     globs = [(g, k) for g, k in globs if have is None or not bind.placed(have, define._sample(g))]
     if not globs:
         return [], []
-    held = [p for p, _ in bind.walk(host, [bind.glob_regex(g) for g in (have.ignore if have else ())], (".md", ".tsv"))]
+    held = [p for p, _ in bind.walk(host, [bind.glob_regex(g) for g in (have.ignore if have else ())], (".md", ".tsv")) if not _ours(host / p)]
     add = [(g, k) for g, k in globs if not any(bind.binds(bind.glob_regex(g), g, p) and not ((i := _index_of(g)) and bind.glob_regex(i).fullmatch(p)) for p in held)]
-    return add, [i for g, _ in add if (i := _index_of(g)) and not (have and i in have.ignore)]
+    if ("agent" in {k for _, k in add}) and "skill" not in {k for _, k in add} and not (have and bind.placed(have, define._sample(f"{SKILLS_HOME}/*/SKILL.md"))):
+        add = [(g, k) for g, k in add if k != "agent"]  # an agent names the skill it reads first, which `check` finds only once skills are bound
+    return add, [i for g, _ in add if (i := _index_of(g)) and bind.glob_regex(g).fullmatch(define._sample(i)) and not (have and i in have.ignore)]
 
 
 def _starter(substrate: Source, kinds: tuple[str, ...], collections: list[tuple[str, str]], ignore: list[str]) -> Artifact:
-    """A starter manifest: each collection binds a materialized file or is a workflow kind's default, so none is unmatched."""
+    """A starter manifest: each collection binds a materialized file or is a library kind's default, so none is unmatched."""
     text = "\n".join([
         "---",
         f"schema-version: {SCHEMA_VERSION}",
@@ -565,7 +616,7 @@ def manifest(host: Path, b: Build, entries: list[str], now: str, text: str | Non
 
     A host without one gets a starter. Otherwise the host owns it, and a run only appends: each
     STARTER collection that matches an entry the host's collections neither bind nor ignore, each
-    default collection of a workflow kind the run brings (defaults()), with its folder index added
+    default collection of a library kind the run brings (defaults()), with its folder index added
     to `ignore`, and its kind's row when the Kinds table lacks it. The work model gets a row alone:
     its file names its kind, so no collection would bring one. No line the host wrote changes
     but its `ignore` list, which only grows. A manifest still
@@ -574,18 +625,18 @@ def manifest(host: Path, b: Build, entries: list[str], now: str, text: str | Non
     once the host drops the library, and `check` fails a collection whose kind had files at HEAD.
     `text` is the manifest as the run will have left it, when that is not what the file holds.
     """
-    shipped = [k for k in WORKFLOW_KINDS if k in b.kinds]  # the workflow kinds this run brings
+    shipped = [k for k in (*WORKFLOW_KINDS, *TEXT_KINDS) if k in b.kinds and (k in WORKFLOW_KINDS or k not in b.quiet)]  # the kinds this run brings with their operations
     entries = [e for e in entries if not (e.endswith("/" + BUNDLE) and PurePosixPath(e).parent.name in {kindskill.skill(k) for k in shipped})]
     wanted = [(g, k) for g, k in STARTER if any(bind.glob_regex(g).fullmatch(e) for e in entries)]
     path = host / MANIFEST
     if not path.exists():
         bound, ignore = defaults(host, None, shipped)
-        return render(host, _starter(b.substrate, b.kinds, wanted + bound, ignore), now)
+        return render(host, _starter(b.substrate, b.kinds, [w for w in wanted if w not in bound] + bound, ignore), now)
     have, _ = bind.load_manifest(path, host, text)
     if have is None:
         return [Step(MANIFEST, Action.KEEP, note="the host's; it does not load, so no collection was added")]
     bound, ignore = defaults(host, have, shipped)
-    add = [(g, k) for g, k in wanted if any(bind.glob_regex(g).fullmatch(e) and not bind.placed(have, e) for e in entries)] + bound
+    add = [(g, k) for g, k in wanted if any(bind.glob_regex(g).fullmatch(e) and not bind.placed(have, e) for e in entries) and (g, k) not in bound] + bound
     register = [k for k in (*shipped, "work-model") if k in b.kinds and k not in have.kinds]
     if not (add or register):
         return [Step(MANIFEST, Action.KEEP, note="the host's")]
@@ -735,6 +786,7 @@ class Build:
     kinds: tuple[str, ...]  # the library kinds a starter manifest registers
     hooks: dict[str, list[dict]]
     left_out: tuple[str, ...]  # plugin hooks that run a file no materialized bundle holds
+    quiet: frozenset[str] = frozenset()  # the text kinds that get no operations and no skill
 
 
 def templates(source: Source) -> tuple[str, ...]:
@@ -757,6 +809,12 @@ def _template(substrate: Source, home: str, entry: str) -> Artifact:
     return a
 
 
+def _renamed(text: str, name: str) -> str:
+    """The text with each `/workflow` command, and each mention of the `workflow` skill, by the host's `name` when it has one."""
+    old = PurePosixPath(ROUTER).parent.name
+    return re.sub(rf"(?<![\w./-])/{old}\b", f"/{name}", text).replace(f"`{old}` skill", f"`{name}` skill") if name else text
+
+
 def _router(substrate: Source, name: str, target: str = LIBRARY_TARGET, home: str = SKILLS_HOME) -> Artifact:
     """The host's router for one target, in the folder its harness reads skills from. With a host's
     `name`, its folder, its frontmatter `name` and each `/workflow` command in its text take that name."""
@@ -765,7 +823,7 @@ def _router(substrate: Source, name: str, target: str = LIBRARY_TARGET, home: st
         text = text.rstrip("\n") + f" Where a file of this repository names `{LIBRARY_HOME}/workflow.{LIBRARY_TARGET}/`, read the same path under `{LIBRARY_HOME}/workflow.{target}/`.\n"
     old = PurePosixPath(ROUTER).parent.name
     if name:
-        text = re.sub(rf"(?<![\w./-])/{old}\b", f"/{name}", text.replace(f"\nname: {old}\n", f"\nname: {name}\n", 1))
+        text = _renamed(text.replace(f"\nname: {old}\n", f"\nname: {name}\n", 1), name)
     if target == "codex":  # Codex loads a skill by $name
         text = text.replace(f"Use for /{name or old},", f"Use for ${name or old},", 1)
     a = Artifact(substrate, ROUTER, f"{home}/{name or old}", BUNDLE, Tier.MATERIALIZED)
@@ -806,14 +864,15 @@ def _library(substrate: Source, name: str = "", harnesses: Collection[str] = ())
             kind = report.kinds.get(inst.kind)
             if kind is not None and kind.is_a("agent") and inst.path in files:
                 agent = Artifact(substrate, f"{origin}/{inst.path}", AGENTS_HOME, f"{inst.id}.md", Tier.MATERIALIZED)
-                agent.files[agent.entry] = files[inst.path][0]
+                agent.files[agent.entry] = _renamed(files[inst.path][0].decode(), name).encode()
                 out.append(agent)
     return out
 
 
-def build(plugin: Path | None = None, bundles: tuple[str, ...] = (), ci: bool = False, library: bool = True, name: str = "", harnesses: Collection[str] = ()) -> Build:
-    """Read the sources into artifacts. `name` is the host's, which its router takes, and `harnesses`
-    the targets it takes the library for beside Claude Code. Raises MaterializeError when it cannot."""
+def build(plugin: Path | None = None, bundles: tuple[str, ...] = (), ci: bool = False, library: bool = True, name: str = "", harnesses: Collection[str] = (), quiet: Collection[str] = ()) -> Build:
+    """Read the sources into artifacts. `name` is the host's, which its router takes, `harnesses`
+    the targets it takes the library for beside Claude Code, and `quiet` the text kinds that get no
+    skill (quiet_kinds). Without the library none gets one: the playbook that writes them is there. Raises MaterializeError when it cannot."""
     substrate = Source.at(SUBSTRATE)
     source = Source.at(plugin) if plugin is not None else substrate
     owned = tuple(parse.read_document(SUBSTRATE / "library" / "kinds" / "skill.md").frontmatter["bundle"])
@@ -826,6 +885,7 @@ def build(plugin: Path | None = None, bundles: tuple[str, ...] = (), ci: bool = 
         a.files[src.name] = _text(src).encode()
         index[src] = f"{CHECKER_HOME}/{src.name}"
         artifacts.append(a)
+    quiet = frozenset(quiet if library else TEXT_KINDS)
     kind_files = sorted(p for p in (SUBSTRATE / "library" / "kinds").glob("*.md") if library or p.stem not in WORKFLOW_KINDS)
     index.update({p: f"{KINDS_HOME}/{p.name}" for p in kind_files})
     adapter_files = sorted(p for p in ADAPTERS.glob("*.md") if p.stem != LIBRARY_TARGET)  # Claude Code's folder gets every kind's skill without a target
@@ -838,7 +898,7 @@ def build(plugin: Path | None = None, bundles: tuple[str, ...] = (), ci: bool = 
     for a in skills:
         _vendor(a, owned, index)
     artifacts += [_template(substrate, *PRE_COMMIT)] + ([_template(substrate, *CI)] if ci else [])
-    artifacts += [_kind(substrate, p, index) for p in kind_files] + [_operation(substrate, p) for p in operation_files(kind_files)] + [_adapter(substrate, p) for p in adapter_files] + skills + (_library(substrate, name, harnesses) if library else [])
+    artifacts += [_kind(substrate, p, index, quiet) for p in kind_files] + [_operation(substrate, p) for p in operation_files(kind_files, quiet)] + [_adapter(substrate, p) for p in adapter_files] + skills + (_library(substrate, name, harnesses) if library else [])
     hooks, left_out = _hooks(source, index)
 
     homes = [f"{a.home}/{rel}" for a in artifacts for rel in a.files]
@@ -846,7 +906,7 @@ def build(plugin: Path | None = None, bundles: tuple[str, ...] = (), ci: bool = 
     if twice:
         raise MaterializeError(f"two artifacts would write {twice[0]}")
     kinds = tuple(p.stem for p in kind_files if p.stem != "kind")
-    return Build(substrate, source, tuple(artifacts), kinds, hooks, tuple(left_out))
+    return Build(substrate, source, tuple(artifacts), kinds, hooks, tuple(left_out), quiet)
 
 
 def host_manifest(host: Path, overlay: Mapping[str, bytes] = MappingProxyType({})) -> Manifest | None:
@@ -1010,7 +1070,8 @@ def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), 
     host = host.resolve()
     have = host_manifest(host)
     own = own_kinds(host, have)
-    b = keep_own(build(plugin, bundles, ci, library, host_name(host), library_targets(have, targets)), own)
+    quiet = quiet_kinds(host, have, host_name(host)) if library else {}
+    b = keep_own(build(plugin, bundles, ci, library, host_name(host), library_targets(have, targets), quiet), own)
     now = now or utc_now()
     kinds = kind_skills(host, b.substrate, arriving(host, b, now), targets=targets)
     clash(b, kinds)
@@ -1021,7 +1082,7 @@ def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), 
     leaks(steps)
     skills = [a for a in b.artifacts if a.source == b.source and a.entry == BUNDLE and a.origin != ROUTER]
     single_tier(b.source, {a.path: (held(host, steps, a.path) or "", a.origin) for a in skills})
-    warnings = clashes(own) + twice(host, steps, b.substrate, {a.path for a in b.artifacts if a.home == AGENTS_HOME})
+    warnings = clashes(own) + quieted({k: v for k, v in quiet.items() if k not in own}) + twice(host, steps, b.substrate, {a.path for a in b.artifacts if a.home == AGENTS_HOME})
     return Plan(tuple(sorted(steps, key=lambda s: s.path)), b.left_out, tuple(warnings))
 
 

@@ -1,4 +1,4 @@
-# Edit a eval result
+# Edit an eval result
 
 The fields, sections and their meaning are in `create.md` beside this file.
 

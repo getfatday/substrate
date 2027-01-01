@@ -3,6 +3,7 @@ name: skill
 description: A skill folder. Its SKILL.md names the skill and when it runs, and the folder holds every file the body names.
 bundle: [scripts, references]
 visible: true
+triggers: [skill]
 rules: [field-required, field-type, bundle-path-unresolved, frontmatter-yaml]
 ---
 
@@ -34,3 +35,9 @@ The bundle is `scripts/` and `references/` beside `SKILL.md`. Each path the body
 | paths | list | no |
 | icon | string | no |
 | color | string | no |
+
+## Scoped
+
+| operation | runs | why |
+|---|---|---|
+| edit | skills/workflow/playbooks/authoring-a-skill.md | the same steps hold for a change, and a change of spelling takes only two of them |

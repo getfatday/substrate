@@ -1,4 +1,4 @@
-# Edit a attempt log
+# Edit an attempt log
 
 The columns and their meaning are in `create.md` beside this file.
 

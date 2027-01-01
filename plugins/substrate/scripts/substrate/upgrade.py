@@ -587,7 +587,8 @@ def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), 
     library = library or any(h.entry.startswith(materialize.LIBRARY_HOME + "/") and h.stamp.factory == substrate.name for h in ours)
     own = materialize.own_kinds(host, materialize.host_manifest(host, overlay))
     harnesses, name = _library_as_held(ours, materialize.host_manifest(host, overlay), names, materialize.host_name(host, overlay))
-    b = materialize.keep_own(materialize.build(plugin, tuple(dict.fromkeys(p.as_posix() for p in [*bundled, *map(PurePosixPath, bundles)])), ci, library, name, harnesses), own)
+    quiet = materialize.quiet_kinds(host, materialize.host_manifest(host, overlay), name) if library else {}
+    b = materialize.keep_own(materialize.build(plugin, tuple(dict.fromkeys(p.as_posix() for p in [*bundled, *map(PurePosixPath, bundles)])), ci, library, name, harnesses, quiet), own)
     # A template the source offers is available while no stamp came from it, this run does not
     # bring it, and no skill of the host's holds its name, which taking it would conflict with.
     taken = {PurePosixPath(h.stamp.source).parent.as_posix() for h in ours if h.stamp.factory == source.name}
@@ -647,7 +648,7 @@ def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), 
     skills |= {a.path: a.origin for a in b.artifacts if a.source == source and a.entry == BUNDLE and a.origin != materialize.ROUTER}
     materialize.single_tier(source, {p: (materialize.held(host, steps, p) or "", origin) for p, origin in skills.items()})
     agents = {h.entry for h in ours if h.entry in companions and h.stamp.source not in materialize.ROUTERS} | {a.path for a in b.artifacts if a.home == materialize.AGENTS_HOME}
-    warnings = unread + unreadable + materialize.clashes(own) + materialize.twice(host, steps, substrate, agents)
+    warnings = unread + unreadable + materialize.clashes(own) + materialize.quieted({k: v for k, v in quiet.items() if k not in own}) + materialize.twice(host, steps, substrate, agents)
     return Plan(tuple(verdicts), tuple(steps), tuple(others), b.left_out, tuple(warnings), migrated, tuple(f"{p}: {why}" for p, why in sorted(malformed.items())), _untracked(host, found, malformed), available, aimed)
 
 

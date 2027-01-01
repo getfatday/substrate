@@ -2,6 +2,7 @@
 name: playbook
 description: An entry playbook. It names the outcome its runner owns and ends with what the reply must hold.
 role: entry
+triggers: [playbook]
 rules: [field-required]
 ---
 
@@ -20,3 +21,9 @@ Two of the three files without an owner line are deliberate, and each has its ow
 |---|---|---|---|---|
 | owner | string | yes | body | `^\*\*(You own .+?)\*\*` |
 | reply | string | yes | body | `^\*\*Reply:\*\* (.+)$` |
+
+## Scoped
+
+| operation | runs | why |
+|---|---|---|
+| edit | skills/workflow/playbooks/authoring-a-skill.md | the same steps hold for a change, and a change of spelling takes only two of them |

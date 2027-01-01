@@ -66,7 +66,10 @@ def summary(inst: Instance) -> str:
 
 
 def indexed(inst: Instance, kinds: dict[str, Kind]) -> bool:
+    """Whether the instance gets a row. A kind's own skill stands in the kind's row already."""
     kind = kinds.get(inst.kind)
+    if inst.path in {kindskill.path(name) for name in kinds}:
+        return False
     return kind is not None and any(kind.is_a(name) for name in INDEXED)
 
 

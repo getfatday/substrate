@@ -1,0 +1,11 @@
+{
+  "name": "playbook",
+  "description": "An entry playbook. It names the outcome its runner owns and ends with what the reply must hold.",
+  "writer": "skills/workflow/playbooks/authoring-a-skill.md",
+  "index": false,
+  "files": [
+    "docs/playbooks/*.md"
+  ],
+  "naming": "`docs/playbooks/<slug>.md` by default, or wherever the repository keeps its playbooks",
+  "template": "library/kinds/playbook/template.md"
+}

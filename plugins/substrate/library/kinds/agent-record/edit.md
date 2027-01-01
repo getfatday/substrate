@@ -1,4 +1,4 @@
-# Edit a agent record
+# Edit an agent record
 
 The columns and their meaning are in `create.md` beside this file.
 

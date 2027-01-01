@@ -2,6 +2,16 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:upgrade` in a repository that uses Substrate to bring its files up to date.
 
+## 0.15.0
+
+### New
+
+- **Ask for an agent, a skill, a playbook, a principle or a prompt in plain words.** Each is now a type of its own, as a plan or a goal is. "Write a skill for cutting a release" opens its steps, which start from the one playbook for writing such a text and end with a check. In our test all 20 plain requests opened the right type, and none of 5 did before.
+- **Upgrade adds the five to a repository that took the workflow library.** A skill, a command or a type of yours that answers to the same word keeps it, and upgrade says so. Agents and skills you wrote before are not checked until you map them.
+- **`prompt` is a new type.** A prompt in `prompts/` is a file you can review and try before a script sends it. It needs no field.
+- An agent in a repository that gave Substrate a name of its own now looks for the workflow skill by that name.
+- The index lists each type's skill once.
+
 ## 0.14.1
 
 ### Fixed

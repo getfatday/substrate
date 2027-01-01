@@ -1,6 +1,6 @@
 Follow `.substrate/library/workflow.claude-code/skills/workflow/playbooks/eval.md`, which writes this file. The steps below hold the file to its kind.
 
-# Create a eval result
+# Create an eval result
 
 An eval's preregistration, frozen before the first run: the variants, tasks, cells, checks, exclusion rule and promote threshold. Its result is added after the runs.
 

@@ -2,6 +2,7 @@
 name: agent
 description: A subagent persona. It names its model, its tools and the skills it reads before any work.
 rules: [field-required, field-type, link-unresolved, frontmatter-yaml]
+triggers: [agent, subagent]
 ---
 
 # Agent
@@ -29,3 +30,9 @@ An agent may hold keys the kind does not declare, so the kind does not list `fie
 | tools | list | no | frontmatter | | |
 | skills | links | no | frontmatter | | skill |
 | reads | link | no | body | `Read the \x60([\w-]+)\x60 skill's \x60SKILL\.md\x60` | skill |
+
+## Scoped
+
+| operation | runs | why |
+|---|---|---|
+| edit | skills/workflow/playbooks/authoring-a-skill.md | the same steps hold for a change, and a change of spelling takes only two of them |

@@ -1,0 +1,10 @@
+{
+  "name": "principle",
+  "description": "One rule and the moment it applies. A principle is a hidden skill, so it extends skill.",
+  "extends": "skill",
+  "index": false,
+  "files": [
+    ".claude/skills/principle-*/SKILL.md"
+  ],
+  "naming": "`.claude/skills/principle-<title>/SKILL.md`"
+}

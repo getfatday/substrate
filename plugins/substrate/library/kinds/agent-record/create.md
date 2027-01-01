@@ -1,6 +1,6 @@
 Follow `.substrate/library/workflow.claude-code/skills/workflow/playbooks/autopilot-full.md`, which writes this file. The steps below hold the file to its kind.
 
-# Create a agent record
+# Create an agent record
 
 The agents a run started, one row each time an agent's state changes: its id, its task, its state and how long to wait before it counts as stuck.
 

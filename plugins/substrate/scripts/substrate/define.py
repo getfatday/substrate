@@ -99,7 +99,7 @@ from . import bind, index, kindskill, parse, provenance, validate
 from .adapt import RenderError
 from .children import child_glob, globs as child_globs
 from .cli import Report, check
-from .model import ANY_KIND, BUILTIN, BUILTIN_COMMANDS, LIBRARY_KINDS as SHIPPED_KINDS, Child, Collection, Field, FieldType, Format, Hook, HookKind, Kind, Lifecycle, Manifest, Mode, Phase, Scoped, Section, Source, folder_index, placeholders
+from .model import ANY_KIND, BUILTIN, BUILTIN_COMMANDS, LIBRARY_KINDS as SHIPPED_KINDS, Child, Collection, Field, FieldType, Format, Hook, HookKind, Kind, Lifecycle, Manifest, Mode, Phase, Scoped, Section, Source, TEXT_KINDS, folder_index, placeholders
 from .provenance import Provenance, StampError, Tier
 
 SUBSTRATE = Path(__file__).resolve().parents[2]
@@ -498,6 +498,12 @@ def _lower(title: str) -> str:
     return " ".join(w if len(w) > 1 and w.isupper() else w.lower() for w in title.split(" "))
 
 
+def _one(title: str) -> str:
+    """The title with its article, as a heading says it: an agent, a plan, a user guide."""
+    name = _lower(title)
+    return f"{'an' if name[0] in 'aeioAEIO' else 'a'} {name}"
+
+
 def _final(kind: Kind) -> list[str]:
     life = kind.lifecycle
     return [s for s in kind.field(life.field).values if not life.next(s)]
@@ -657,7 +663,7 @@ def render_create(a: Answers) -> str:
     if k.format is Format.MARKDOWN and a.files and a.index:
         steps.append("If the file's folder holds an `index.md`, add `- [<title>](<file name>)` for it under `## Contents` in its folder's `index.md`.")
     steps.append(f"Run `{_check(a)}` and fix each line it prints.")
-    lines = ([f"Follow `{a.writer}`, which writes this file. The steps below hold the file to its kind.", ""] if a.writer else []) + [f"# Create a {_lower(k.title)}", "", k.description, "", *_good(a)]
+    lines = ([f"Follow `{a.writer}`, which writes this file. The steps below hold the file to its kind.", ""] if a.writer else []) + [f"# Create {_one(k.title)}", "", k.description, "", *_good(a)]
     for n, text in enumerate(steps, 1):
         lines.append(f"{n}. {text}")
         if n == 2:
@@ -682,10 +688,14 @@ def render_edit(a: Answers) -> str:
             *([f"Fill every required column: {', '.join(required)}."] if required else []),
             f"Run `{_check(a)}` and fix each line it prints.",
         ]
-        lines = [f"# Edit a {_lower(k.title)}", "", "The columns and their meaning are in `create.md` beside this file.", "", *_good(a)]
+        lines = [f"# Edit {_one(k.title)}", "", "The columns and their meaning are in `create.md` beside this file.", "", *_good(a)]
         return "\n".join(lines + [f"{n}. {s}" for n, s in enumerate(steps, 1)]) + "\n"
     keys = [f for f in k.fields if f.source is Source.FRONTMATTER]
-    steps = [f"Keep the frontmatter to these fields: {', '.join(f'`{f.name}`' for f in keys)}. `check` refuses any other key." if keys else "Add no frontmatter. `check` refuses any key."]
+    if "field-unknown" in k.rules:
+        steps = [f"Keep the frontmatter to these fields: {', '.join(f'`{f.name}`' for f in keys)}. `check` refuses any other key." if keys else "Add no frontmatter. `check` refuses any key."]
+    else:
+        held = [f"`{f.name}`" for f in keys if f.required]
+        steps = [f"Keep these fields in the frontmatter: {', '.join(held)}."] if held else []
     required = [s.heading for s in k.sections if s.required]
     if required:
         steps.append(f"Keep every required section: {', '.join(required)}. Rename or remove one only after you change the kind.")
@@ -696,6 +706,9 @@ def render_edit(a: Answers) -> str:
         if f.target:
             target = "file of any kind" if f.target == ANY_KIND else f.target
             if f.source is Source.BODY:
+                if "\\[" not in f.pattern:  # a name in a sentence, not a Markdown link
+                    steps.append(f"Where a line names a {target} in the form the Fields table of the kind gives for `{f.name}`, name one that exists. `check` reports one that does not.")
+                    continue
                 which = "the link" if f.type is FieldType.LINK else "each link"
                 steps.append(f"`{f.name}` is {which} on a line that matches `{f.pattern}`, to a `{target}` file by its GitHub URL or its path. When you move or rename that file, change the link. `check` reports a link that names no `{target}`.")
                 continue
@@ -704,7 +717,7 @@ def render_edit(a: Answers) -> str:
     if k.lifecycle:
         steps.append(f"Leave `{k.lifecycle.field}` alone. To change it, follow `transition.md` beside this file.")
     steps.append(f"Run `{_check(a)}` and fix each line it prints.")
-    lines = [f"# Edit a {_lower(k.title)}", "", f"The fields, sections and their meaning are in `create.md` beside this file.", "", *_good(a)]
+    lines = [f"# Edit {_one(k.title)}", "", f"The fields, sections and their meaning are in `create.md` beside this file.", "", *_good(a)]
     return "\n".join(lines + [f"{n}. {s}" for n, s in enumerate(steps, 1)]) + "\n"
 
 
@@ -715,7 +728,7 @@ def render_transition(a: Answers) -> str:
     rows = [(frm, to, a.move_notes.get((frm, to), "")) for frm, to in life.moves if frm is not None]
     final = _final(k)
     lines = [
-        f"# Change the {life.field} of a {_lower(k.title)}",
+        f"# Change the {life.field} of {_one(k.title)}",
         "",
         f"`{life.field}` moves only along the arrows. A new {_lower(k.title)} starts at {starts}.",
         "",
@@ -1134,7 +1147,7 @@ LIBRARY_KINDS = SUBSTRATE / "library" / "kinds"  # where the library's kinds liv
 def library(answers: Path) -> dict[Path, str]:
     """A kind the library ships, as define writes it from `answers`, `library/kinds/<name>/answers.json`:
     the kind beside its operations, in `library/kinds/`, unstamped, since materialize stamps each copy
-    a host takes. The answers are read in Substrate's own repository, with the kind not yet registered,
+    a host takes. A text kind (TEXT_KINDS) gets its operations alone. The answers are read in Substrate's own repository, with the kind not yet registered,
     and the writer is named where a host finds it, in its library copy. Raises DefineError."""
     data = json.loads(answers.read_text(encoding="utf-8"))
     name = data.get("name") if isinstance(data, dict) else None
@@ -1143,11 +1156,17 @@ def library(answers: Path) -> dict[Path, str]:
     own, _ = bind.load_manifest(SUBSTRATE / ".substrate" / "manifest.md", SUBSTRATE)
     if own is None:
         raise DefineError("Substrate's own manifest does not load")
-    a = found(SUBSTRATE, parse_answers(data, dataclasses.replace(own, kinds={k: v for k, v in own.kinds.items() if k != name}), reserve=False))
+    a = found(SUBSTRATE, parse_answers(data, dataclasses.replace(own, kinds={k: v for k, v in own.kinds.items() if k != name}, collections=tuple(c for c in own.collections if c.kind != name)), reserve=False))
     a = dataclasses.replace(a, by_name=True)
     if a.writer.startswith(validate.SHIPPED + "/"):
         a = dataclasses.replace(a, writer=validate.LIBRARY_COPY + a.writer.removeprefix(validate.SHIPPED))
     renders = {"create.md": render_create, "edit.md": render_edit, "transition.md": render_transition}
+    if name in TEXT_KINDS:  # its definition is written by hand, and the answers hold what its operations say beside it
+        kinds, _, broken = bind.load_kinds(own, SUBSTRATE)
+        if broken or name not in kinds:
+            raise DefineError(f"library/kinds/{name}.md does not load, or the manifest does not register it")
+        a = dataclasses.replace(a, kind=kinds[name])
+        return {} if a.kind.extends else {LIBRARY_KINDS / name / op: renders[op](a) for op in kindskill.operations(a.kind)}
     return {LIBRARY_KINDS / f"{name}.md": render_kind(a), **{LIBRARY_KINDS / name / op: renders[op](a) for op in kindskill.operations(a.kind)}}
 
 

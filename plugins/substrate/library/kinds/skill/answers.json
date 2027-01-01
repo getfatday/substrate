@@ -1,0 +1,10 @@
+{
+  "name": "skill",
+  "description": "A skill folder. Its SKILL.md names the skill and when it runs, and the folder holds every file the body names.",
+  "writer": "skills/workflow/playbooks/authoring-a-skill.md",
+  "index": false,
+  "files": [
+    ".claude/skills/*/SKILL.md"
+  ],
+  "naming": "`.claude/skills/<name>/SKILL.md`, with the `name` from its frontmatter"
+}

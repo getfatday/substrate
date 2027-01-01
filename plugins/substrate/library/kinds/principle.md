@@ -2,6 +2,7 @@
 name: principle
 description: One rule and the moment it applies. A principle is a hidden skill, so it extends skill.
 extends: skill
+triggers: [principle]
 rules: [link-unresolved, frontmatter-yaml]
 ---
 

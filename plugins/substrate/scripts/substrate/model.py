@@ -50,8 +50,12 @@ BUILTIN_COMMANDS = frozenset({
 })
 # Every kind Substrate ships, library/kinds/<name>.md: the names a host's own kind may take only by
 # extending (D122). tests/unit/test_library_kinds.py holds the list to the folder.
-LIBRARY_KINDS = frozenset({"adapter", "agent", "agent-record", "attempt-log", "command", "decision-log", "eval-result", "feature-map", "goal", "hypothesis", "kind", "overlay", "plan", "playbook", "pr-description", "principle", "procedure", "resume-note", "skill", "work-model"})
+LIBRARY_KINDS = frozenset({"adapter", "agent", "agent-record", "attempt-log", "command", "decision-log", "eval-result", "feature-map", "goal", "hypothesis", "kind", "overlay", "plan", "playbook", "pr-description", "principle", "procedure", "prompt", "resume-note", "skill", "work-model"})
 WORKFLOW_KINDS = ("goal", "hypothesis", "plan", "resume-note", "decision-log", "attempt-log", "agent-record", "eval-result", "pr-description", "feature-map")
+# The texts that agents follow. Their definitions are written by hand, and a host with the library gets
+# their operations and skills too, whose create step is the playbook that writes such a text. A
+# principle comes before the skill it extends, since the first collection that matches binds a file.
+TEXT_KINDS = ("principle", "skill", "playbook", "agent", "prompt")
 
 
 class FieldType(enum.Enum):

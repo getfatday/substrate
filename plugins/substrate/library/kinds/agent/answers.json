@@ -1,0 +1,10 @@
+{
+  "name": "agent",
+  "description": "A subagent persona. It names its model, its tools and the skills it reads before any work.",
+  "writer": "skills/workflow/playbooks/authoring-a-skill.md",
+  "index": false,
+  "files": [
+    ".claude/agents/*.md"
+  ],
+  "naming": "`.claude/agents/<name>.md`, with the `name` from its frontmatter"
+}

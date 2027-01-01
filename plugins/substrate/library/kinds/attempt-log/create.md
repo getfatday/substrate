@@ -1,6 +1,6 @@
 Follow `.substrate/library/workflow.claude-code/skills/workflow/playbooks/hillclimb.md`, which writes this file. The steps below hold the file to its kind.
 
-# Create a attempt log
+# Create an attempt log
 
 A hillclimb's attempts, one row each: the hypothesis, the change, the metric before and after, the tests and the verdict.
 
