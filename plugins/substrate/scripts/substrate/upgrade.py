@@ -40,9 +40,13 @@ Each artifact gets the first state that holds, against what this run's sources w
 A bundle folder the host moved keeps its stamp, so upgrade judges it where the host put it, by the
 states above, and reports the move on its line. It writes nothing where the source would have.
 
-A generated artifact is written from the host's own input, which upgrade does not have, so it is
-never stale: it is orphan when its generator is gone, else current or hand-edited by its hash.
-A kind's skill is the exception (kindskill.py): upgrade renders it from the host's kinds as the
+A kind the host defined, and its operations, are written from the answers the host keeps in
+.substrate/kinds/<name>/answers.json. Upgrade writes them again from those, so a better generator
+and a changed answer both make them stale, and an edit made by hand is kept. With no answers, or
+answers that do not read, each is judged by its hash alone, with a warning. Any other
+generated artifact is written from input upgrade does not have, so it is never stale: it is orphan
+when its generator is gone, else current or hand-edited by its hash.
+A kind's skill is generated too (kindskill.py): upgrade renders it from the host's kinds as the
 migrations leave them, so it is judged as a materialized artifact is, and it is stale when a kind
 changed. It is removed when its kind lists no triggers, unless it was edited by hand, and it is an
 orphan, kept, when the manifest no longer registers its kind. When the manifest does not load, no
@@ -99,7 +103,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 
-from . import bind, kindskill, materialize, migrations, parse, provenance
+from . import bind, define, kindskill, materialize, migrations, parse, provenance
 from .adapt import RenderError
 from .materialize import Action, Artifact, MaterializeError, Source, Step
 from .model import SCHEMA_VERSION
@@ -337,6 +341,32 @@ def _kind(h: Held) -> str:
     return PurePosixPath(h.entry).parent.name
 
 
+def _defined(host: Path, ours: list[Held], substrate: Source, overlay: Mapping[str, bytes]) -> tuple[list[Artifact], list[str]]:
+    """Each kind the host defined and its operations, as this version writes them from the host's
+    answers, and a warning for answers that are missing or do not read. Only a kind file define wrote counts: one
+    the library ships, or the owner detached, is not the answers' to write."""
+    manifest = materialize.host_manifest(host, overlay)
+    names = [PurePosixPath(h.entry).stem for h in ours if h.stamp.source == define.SOURCE and h.stamp.tier is Tier.GENERATED and PurePosixPath(h.entry).parent.as_posix() == materialize.KINDS_HOME]
+    if manifest is None or not names:
+        return [], []
+    kinds, _, _ = bind.load_kinds(manifest, host, {p: data.decode("utf-8") for p, data in overlay.items() if p.endswith(".md")})
+    out, warnings = [], []
+    for name in names:
+        if name not in manifest.kinds:
+            continue
+        try:
+            files = define.rewritten(host, name, manifest, kinds)
+        except define.DefineError as e:
+            warnings.append(f"{materialize.KINDS_HOME}/{name}/answers.json: {e}. The kind and its instructions stay as they are until it reads")
+            continue
+        if not files:
+            warnings.append(f"{materialize.KINDS_HOME}/{name}/answers.json: missing, so upgrade cannot write the kind's instructions again. The define skill rebuilds it with `--regenerate {name}`")
+        for path, text in files.items():
+            at = PurePosixPath(path)
+            out.append(Artifact(substrate, define.SOURCE, at.parent.as_posix(), at.name, Tier.GENERATED, {at.name: text.encode()}))
+    return out, warnings
+
+
 def _refuse_lost_frontmatter(host: Path) -> None:
     """Stop when the manifest has lost its frontmatter, before a migration gives it a new block that
     names no target. The next run would read that block and remove what the old one asked for. It is
@@ -416,6 +446,8 @@ def _note(state: State, h: Held, source: Source, steps: list[Step], why: str = "
         return f"{have}, kept: {why}, and its file no longer matches its stamp. Delete it, or rerun with --detach {h.path} to keep it as the host's"
     if state is State.STALE:
         return f"{have} -> {source.version}, {_counts(steps)}"
+    if state is State.HAND_EDITED and steps and h.stamp.source == define.SOURCE:
+        return f"{have}, kept: it was edited by hand. To keep the change and get {want}'s text, put the change into the kind's answers.json, as the define skill's \"Learn from a mistake\" says, then rerun with --overwrite {h.path}; to keep the file as it is for good, rerun with --detach {h.path}"
     if state is State.HAND_EDITED and h.stamp.tier is Tier.GENERATED and not _rendered(h):
         return f"{have}, kept. It was written from the host's own input; rerun its generator to refresh it, or --detach {h.path} to keep it as the host's"
     if state is State.HAND_EDITED:
@@ -499,11 +531,11 @@ def _moves(held: list[Held], planned: dict[str, Artifact]) -> dict[str, str]:
     return out
 
 
-def _replaced(host: Path, b: materialize.Build, held: list[Held], sources: Mapping[str, Source], now: str, overlay: Mapping[str, bytes], taking: set[str], keeping: set[str]) -> dict[str, bytes]:
+def _replaced(host: Path, artifacts: list[Artifact], held: list[Held], sources: Mapping[str, Source], now: str, overlay: Mapping[str, bytes], taking: set[str], keeping: set[str]) -> dict[str, bytes]:
     """The kind files the host holds that this run writes again, by path: stale ones, and edited
     ones the owner gives up with --overwrite. A kind's skill is rendered from these, so one run
     brings both. A kind the run leaves alone is not here, and its skill comes from the host's file."""
-    kinds = {a.path: a for a in b.artifacts if a.home == materialize.KINDS_HOME}
+    kinds = {a.path: a for a in artifacts if a.home == materialize.KINDS_HOME}
     out: dict[str, bytes] = {}
     for h in held:
         a = kinds.get(h.entry)
@@ -566,13 +598,15 @@ def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), 
     if taking & keeping:
         raise UpgradeError(f"{sorted(taking & keeping)[0]}: named by both --overwrite and --detach")
 
-    bringing = materialize.arriving(host, b, now, overlay) | _replaced(host, b, ours, sources, now, overlay, taking, keeping)
+    defined, unreadable = _defined(host, ours, substrate, overlay)
+    bringing = materialize.arriving(host, b, now, overlay) | _replaced(host, [*b.artifacts, *defined], ours, sources, now, overlay, taking, keeping)
+    bringing |= {a.path: a.files[a.entry] for a in defined if not (host / a.path).exists()}
     kinds = materialize.kind_skills(host, substrate, bringing, names)
     loaded = materialize.host_manifest(host, overlay)
     registered = set(loaded.kinds) if loaded is not None else None
     materialize.clash(b, kinds)
     # An artifact whose stamp does not parse is listed and left, so nothing is written in its place.
-    planned = {a.path: a for a in [*b.artifacts, *kinds] if (a.home if a.entry in FOLDERS else a.path) not in malformed}
+    planned = {a.path: a for a in [*b.artifacts, *defined, *kinds] if (a.home if a.entry in FOLDERS else a.path) not in malformed}
     routers = {PurePosixPath(a.home).parent.as_posix(): a.home for a in b.artifacts if a.origin == materialize.ROUTER}
     moves = _moves(ours, planned)
     steps: list[Step] = []
@@ -604,7 +638,7 @@ def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), 
 
     steps += _acting(materialize.settings(host, b.hooks) + materialize.gitignore(host))
     text = overlay[materialize.MANIFEST].decode("utf-8") if materialize.MANIFEST in overlay else None
-    steps += _acting(materialize.manifest(host, b, sorted({a.path for a in [*b.artifacts, *kinds] if a.origin != materialize.ROUTER} | {h.entry for h in found if h.stamp.source not in materialize.ROUTERS}), now, text))
+    steps += _acting(materialize.manifest(host, b, sorted({a.path for a in [*b.artifacts, *defined, *kinds] if a.origin != materialize.ROUTER} | {h.entry for h in found if h.stamp.source not in materialize.ROUTERS}), now, text))
     materialize.leaks(steps)
     # A migrated file goes in first, unless a later step writes or removes it from the migrated state.
     later = {s.path for s in steps}
@@ -613,7 +647,7 @@ def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), 
     skills |= {a.path: a.origin for a in b.artifacts if a.source == source and a.entry == BUNDLE and a.origin != materialize.ROUTER}
     materialize.single_tier(source, {p: (materialize.held(host, steps, p) or "", origin) for p, origin in skills.items()})
     agents = {h.entry for h in ours if h.entry in companions and h.stamp.source not in materialize.ROUTERS} | {a.path for a in b.artifacts if a.home == materialize.AGENTS_HOME}
-    warnings = unread + materialize.clashes(own) + materialize.twice(host, steps, substrate, agents)
+    warnings = unread + unreadable + materialize.clashes(own) + materialize.twice(host, steps, substrate, agents)
     return Plan(tuple(verdicts), tuple(steps), tuple(others), b.left_out, tuple(warnings), migrated, tuple(f"{p}: {why}" for p, why in sorted(malformed.items())), _untracked(host, found, malformed), available, aimed)
 
 

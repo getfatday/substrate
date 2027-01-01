@@ -2,6 +2,14 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:upgrade` in a repository that uses Substrate to bring its files up to date.
 
+## 0.14.1
+
+### Fixed
+
+- **`/substrate:upgrade` improves the types you defined yourself.** When Substrate writes better instructions, the upgrade now writes yours again from the answers you gave when you defined the type. Before, it left the old instructions in place and called them current.
+- **Your own edits stay.** If you changed a type's instructions by hand, the upgrade keeps your text, shows the difference, and says how to add your change to the answers so the next version keeps it too.
+- **Missing or broken answers are named.** The upgrade warns you, says which file it is, and leaves that type as it was.
+
 ## 0.14.0
 
 ### New

@@ -1011,15 +1011,45 @@ def homes(manifest: Manifest, targets: tuple[str, ...] | None = None) -> tuple[s
         raise DefineError(f"cannot render the kind's skill: {e}") from None
 
 
+def _files(home: Path, answers: Answers) -> list[tuple[Path, str]]:
+    """The kind and its operations, as this version writes them from the answers."""
+    name = answers.kind.name
+    renders = {"create.md": render_create, "edit.md": render_edit, "transition.md": render_transition, "split.md": render_split, "merge.md": render_merge}
+    own = () if answers.kind.extends else kindskill.operations(answers.kind)  # an extension's steps are its base's (D129)
+    return [(home / f"{name}.md", render_kind(answers)), *((home / name / op, renders[op](answers)) for op in own)]
+
+
+def _read(root: Path, data: object, manifest: Manifest, kinds: dict[str, Kind]) -> Answers:
+    """The answers, read in the host `manifest` and `kinds` describe. Raises DefineError."""
+    name = data.get("name") if isinstance(data, dict) else None
+    answers = found(root, parse_answers(data, manifest, hosted=frozenset(g for g, k in child_globs(manifest, kinds) if k == name)))
+    return dataclasses.replace(answers, children=children(manifest, kinds, answers))
+
+
+def rewritten(root: Path, name: str, manifest: Manifest, kinds: dict[str, Kind]) -> dict[str, str]:
+    """A kind the host defined and its operations, by host path, as this version writes them from the
+    answers the host keeps beside them. Empty when it keeps none. Raises DefineError when they do not read."""
+    home = manifest.path.parent / "kinds"
+    file = home / name / "answers.json"
+    if not file.is_file():
+        return {}
+    try:
+        data = json.loads(file.read_text(encoding="utf-8"))
+    except ValueError as e:  # JSON that does not parse, or bytes that are not UTF-8
+        raise DefineError(f"not JSON: {e}") from None
+    answers = _read(root, data, manifest, kinds)
+    if answers.kind.name != name:
+        raise DefineError(f"`name` is `{answers.kind.name}`, and the folder is `{name}`")
+    return {bind.display(path, root): body for path, body in _files(home, answers)}
+
+
 def plan(root: Path, answers: Answers, manifest: Manifest, now: str, targets: tuple[str, ...] | None = None) -> list[Step]:
     """Every file the run writes: the kind, its operations, its skill in each folder `homes` names,
     the skill of each other kind whose text the new kind changes (one that links to it or hosts it),
     and the manifest."""
     name = answers.kind.name
     home = manifest.path.parent / "kinds"
-    renders = {"create.md": render_create, "edit.md": render_edit, "transition.md": render_transition, "split.md": render_split, "merge.md": render_merge}
-    own = () if answers.kind.extends else kindskill.operations(answers.kind)  # an extension's steps are its base's (D129)
-    files = [(home / f"{name}.md", render_kind(answers)), *((home / name / op, renders[op](answers)) for op in own)]
+    files = _files(home, answers)
     steps = [_generated(root, path, body, now) for path, body in files]
     indexes, ignored = _indexes(root, manifest, answers)
     texts = {bind.display(path, root): body for path, body in files}
@@ -1087,9 +1117,7 @@ def write(root: Path, data: object, manifest: Manifest, now: str | None = None, 
     DefineError, writing nothing, when the answers cannot be used.
     """
     kinds, _, _ = bind.load_kinds(manifest, root, _definitions(root, manifest))
-    name = data.get("name") if isinstance(data, dict) else None
-    answers = found(root, parse_answers(data, manifest, hosted=frozenset(g for g, k in child_globs(manifest, kinds) if k == name)))
-    answers = dataclasses.replace(answers, children=children(manifest, kinds, answers))
+    answers = _read(root, data, manifest, kinds)
     steps = plan(root, answers, manifest, now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), targets)
     if any(s.action is Action.CONFLICT for s in steps):
         return steps, manifest
