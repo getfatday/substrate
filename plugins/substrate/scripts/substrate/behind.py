@@ -25,8 +25,8 @@ from pathlib import Path
 from . import events, git
 from .files import Files
 from .lint import values
-from .model import ANY_KIND, Instance, Note
-from .validate import Context
+from .model import ANY_KIND, FieldType, Instance, Note
+from .validate import Context, link_items
 
 DEPENDS_ON, CHECKED_AT = "depends-on", "checked-at"
 SHORT = 10  # characters of a commit id that a note shows
@@ -51,7 +51,7 @@ def dependencies(instances: Iterable[Instance], ctx: Context) -> Iterator[tuple[
         own = kind.field(DEPENDS_ON) if kind else None
         if own is not None and not own.target:
             continue
-        for value in values(inst.fields.get(DEPENDS_ON) if own else inst.frontmatter.get(DEPENDS_ON)):
+        for value in link_items(inst.fields.get(DEPENDS_ON), own.type is FieldType.LINKS) if own else values(inst.frontmatter.get(DEPENDS_ON)):
             source = ctx.resolve(own.target if own else ANY_KIND, value, inst.path) or (None if own else ctx.at(value))
             if source is not None or own is None:  # `link-unresolved` reports a declared link that names nothing
                 yield inst.path, value, source.path if source else None

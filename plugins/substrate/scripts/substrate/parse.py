@@ -15,7 +15,7 @@ as YAML. parse_frontmatter alone reads strictly and raises.
     block     a mapping; each key matches KEY, and a nested mapping's keys share one deeper column
     values    plain, "double", 'single' (on one line or several, folded as YAML folds them), a
               nested block mapping, a block sequence of scalars or of mappings, [a flow,
-              sequence] on one line or several, {a: flow, mapping} on one line, `{name}` as a key
+              sequence] on one line or several, {a: flow, mapping} on one line, `{some name}` as a key
               with no value, folded (> >-) and literal (| |-) block scalars, and no value at all
     plain     a string, except `true` and `false` (bool), `null` and `~` (None, no value),
               decimal integers (int) and YYYY-MM-DD calendar dates (datetime.date). A dotted
@@ -308,19 +308,19 @@ def _flow_sequence(text: str, lineno: int) -> tuple[list[object], int]:
 
 
 def _flow_mapping(text: str, lineno: int) -> dict[str, object]:
-    """A flow mapping on one line, `{key: value, ...}`: each key a word or quoted, each value a scalar."""
+    """A flow mapping on one line, `{key: value, ...}`: each key text, quoted or not, each value a scalar."""
     if not text.endswith("}"):
         raise FrontmatterError(lineno, "a flow mapping must close on its own line")
     inner, out, i = text[1:-1], {}, 0
     while (i := _gap(inner, i)) < len(inner):
         if inner[i] in "\"'":
             key, i = _quoted(inner, i, lineno)
-        elif m := WORD.match(inner, i):
-            key, i = m.group(), m.end()
-            if key in RESERVED:
-                raise FrontmatterError(lineno, f"key `{key}` reads as a bool or null in YAML")
         else:
-            raise FrontmatterError(lineno, "a flow mapping key must be a word or quoted")
+            end = min((p for p in (inner.find(",", i), inner.find(": ", i)) if p >= 0), default=len(inner))
+            item, i = inner[i:end].rstrip(" "), end
+            key = _plain(item, lineno, flow=True) if item else None
+            if not isinstance(key, str) or "?" in key:
+                raise FrontmatterError(lineno, f"the flow mapping key `{item}` is no text in YAML; quote it")
         if key in out:
             raise FrontmatterError(lineno, f"duplicate key `{key}`")
         i = _gap(inner, i)

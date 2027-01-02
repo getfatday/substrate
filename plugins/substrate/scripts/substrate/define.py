@@ -44,6 +44,8 @@ earlier one:
     }
 
 A field's type is string, enum, date, number, bool, link, links, list or mapping, read from frontmatter.
+A link may give a file's number alone, `7` for `paper-7`, when one file of its target has it, and links takes `7, 12`.
+A mapping field takes a list of mappings too.
 A markdown kind's field with a `pattern` is read from the body instead: the regex runs over each line
 outside code fences, and its first group is the value, such as a `Plan:` line's link (D152).
 A tsv kind's fields are its columns instead, in order, each a string, enum, date, number or bool, and
@@ -67,7 +69,8 @@ manifest's, and `--targets ''` writes Claude Code's alone. A target whose skill 
 an adapter with no `skills` folder, stops the run with its message before it writes anything. It writes again the skill of each other kind whose text the new kind
 changes, one that it links to or hosts, unless a person edited it. The kind is read back as
 `check` will read it, its logic file beside it included, and a kind that would not load is refused. It registers the kind in the manifest and adds a
-Collections row for each glob the manifest lacks, in the order `files` lists them, then one that
+Collections row for each glob the manifest lacks, in the order `files` lists them, each last or above
+a broader row that would take all its files (D213), then one that
 binds the skill to the `skill` kind when no row binds it. A child's path gets a row too, from each
 folder the host kind's globs bind, for a child whose kind the host defines: the kind's own children,
 and the children other kinds declare of it. A created file carries no `type:` line, so without the
@@ -174,6 +177,7 @@ class Answers:
     good: str = ""  # what a good file lets its reader do
     lessons: tuple[Lesson, ...] = ()
     index: bool = True  # its folders hold an index.md that create fills
+    in_order: bool = False  # its rows go last, whatever row takes their files: the map's draft has shown which
     by_name: bool = False  # its operations check a file with `check --as`, wherever it sits: a library kind, whose globs are a host's defaults (D151)
 
 
@@ -850,16 +854,16 @@ def _generated(root: Path, path: Path, body: str, now: str, source: str = SOURCE
     return Step(rel, Action.WRITE, provenance.stamp(body, prov, path).encode())
 
 
-def _add_row(text: str, heading: str, row: str) -> str:
-    """The manifest with `row` appended to the table under `## heading`."""
+def _add_row(text: str, heading: str, row: str, place: int | None = None) -> str:
+    """The manifest with `row` added to the table under `## heading`: as row `place`, counted from 0, or as the last one."""
     doc = parse.parse_document(text)
     lines, prose = text.split("\n"), doc.prose.split("\n")
     at = next(n for n, line in enumerate(prose) if (m := parse.H2.fullmatch(line)) and m.group(1) == heading) + doc.body_line - 1
     n = at + 1
     while not lines[n].lstrip().startswith("|"):
         n += 1
-    n += 2  # the header and its delimiter
-    while n < len(lines) and lines[n].lstrip().startswith("|"):
+    first = n = n + 2  # the header and its delimiter
+    while n < len(lines) and lines[n].lstrip().startswith("|") and (place is None or n < first + place):
         n += 1
     return "\n".join(lines[:n] + [row] + lines[n:])
 
@@ -891,6 +895,24 @@ def _collections(manifest: Manifest, a: Answers) -> list[Collection]:
     have = {c.glob for c in manifest.collections if c.kind == name}
     skill = [SKILLS] if SKILLS.kind in manifest.kinds and not bind.placed(manifest, kindskill.path(name)) else []
     return skill + [Collection(g, name, a.paths.get(g, ""), a.typed) for g in a.files if g not in have] + list(a.children)
+
+
+def _place(rows: tuple[Collection, ...], new: Collection) -> int:
+    """Where a new row goes: last, or above the first row whose glob takes each file the new one's
+    does and others too. The first row that matches a file binds it, so below that row the new one
+    would bind nothing (D213)."""
+    def takes(a: str, b: str) -> bool:
+        return all(bind.binds(bind.glob_regex(a), a, _sample(s)) for s in (b.replace("**/", ""), b.replace("**", "*/*")))  # `**` holds no folder, or several
+    return next((n for n, had in enumerate(rows) if not had.typed and takes(had.glob, new.glob) and not takes(new.glob, had.glob)), len(rows))
+
+
+def _bound(manifest: Manifest, a: Answers) -> tuple[Collection, ...]:
+    """The manifest's rows once the kind has its own."""
+    rows = manifest.collections
+    for c in _collections(manifest, a):
+        at = len(rows) if a.in_order else _place(rows, c)
+        rows = rows[:at] + (c,) + rows[at:]
+    return rows
 
 
 def _sample(glob: str) -> str:
@@ -972,11 +994,16 @@ def _register(root: Path, manifest: Manifest, a: Answers, indexes: list[str]) ->
         if any(getattr(c, column) for c in added):
             new = _widen(new, "Collections", column)
     header = list((parse.parse_document(new).table("Collections") or [{}])[0])
-    for c in added:
+    rows, above = _bound(manifest, a), ""
+    for at, c in enumerate(rows):
+        if c not in added:
+            continue
         cells = {"glob": c.glob, "kind": c.kind, "path": c.path, "typed": "yes" if c.typed else ""}
-        new = _add_row(new, "Collections", "|" + "".join(f" {cells[h]} |" if cells.get(h) else " |" for h in header or ("glob", "kind")))
+        new = _add_row(new, "Collections", "|" + "".join(f" {cells[h]} |" if cells.get(h) else " |" for h in header or ("glob", "kind")), at)
+        if c.glob in a.files and (under := next((o for o in rows[at + 1:] if o not in added), None)):
+            above = f", above `{under.glob}`, which would take its files"
     rel = bind.display(manifest.path, root)
-    note = f"registers {name}" + (f" for {_either(a.files, 'and')}" if a.files else ", with no collection") + (f", and {SKILLS.kind} for `{SKILLS.glob}`" if SKILLS in added else "")
+    note = f"registers {name}" + (f" for {_either(a.files, 'and')}" if a.files else ", with no collection") + above + (f", and {SKILLS.kind} for `{SKILLS.glob}`" if SKILLS in added else "")
     return Step(rel, Action.SAME if new == text else Action.WRITE, new.encode(), note)
 
 
@@ -987,7 +1014,7 @@ def registered(manifest: Manifest, a: Answers, indexes: tuple[str, ...] = ()) ->
         manifest,
         ignore=manifest.ignore + tuple(i for i in indexes if i not in manifest.ignore),
         kinds=manifest.kinds | {name: manifest.kinds.get(name) or (manifest.path.parent / "kinds" / f"{name}.md").resolve()},
-        collections=manifest.collections + tuple(_collections(manifest, a)),
+        collections=_bound(manifest, a),
     )
 
 
@@ -1138,16 +1165,17 @@ def reindex(root: Path, manifest_path: Path) -> tuple[Step, Report]:
     return Step(bind.display(file, root), Action.SAME if same else Action.WRITE), dataclasses.replace(report, violations=fresh)
 
 
-def write(root: Path, data: object, manifest: Manifest, now: str | None = None, targets: tuple[str, ...] | None = None) -> tuple[list[Step], Manifest]:
+def write(root: Path, data: object, manifest: Manifest, now: str | None = None, targets: tuple[str, ...] | None = None, in_order: bool = False) -> tuple[list[Step], Manifest]:
     """Define one kind into the host `manifest` describes, without the index or check.
 
     Returns the steps and the manifest with the kind registered, for the next kind of a run
     that defines several: the run loads the host once and calls `reindex` once at its end.
     When a step conflicts, nothing is written and the manifest comes back unchanged. Raises
-    DefineError, writing nothing, when the answers cannot be used.
+    DefineError, writing nothing, when the answers cannot be used. With `in_order`, each new row
+    goes last: the map's draft has shown which row takes each file.
     """
     kinds, _, _ = bind.load_kinds(manifest, root, _definitions(root, manifest))
-    answers = _read(root, data, manifest, kinds)
+    answers = dataclasses.replace(_read(root, data, manifest, kinds), in_order=in_order)
     steps = plan(root, answers, manifest, now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), targets)
     if any(s.action is Action.CONFLICT for s in steps):
         return steps, manifest

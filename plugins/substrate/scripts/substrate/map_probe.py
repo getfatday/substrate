@@ -212,7 +212,7 @@ def anchor(path: str, basenames: collections.Counter, slots: set[str]) -> Anchor
 
 def prefix_of(segment: str) -> str | None:
     head, sep, rest = stem(segment).partition('-')
-    return head if sep and head and rest else None
+    return head if sep and rest and re.search('[a-z]', head, re.I) else None  # `2031-sun` and `0055-ebb` share a year or a number with others, and no type
 
 
 def prefix_glob(a: Anchor, prefix: str) -> str:

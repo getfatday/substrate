@@ -738,6 +738,13 @@ def bind(path: str, frontmatter: dict[str, object] | None, discriminator: str, c
     return None if value is None else Binding(path, str(value), None)
 
 
+def can_name(value: str, kinds: Container[str]) -> bool:
+    """Whether a file's `type:` value can name a kind: it is written as a kind's name is, or spells
+    one of `kinds` another way, as `Decision Record` does. Any other value, such as `Field Report`,
+    is the file's own use of the key, and asks for no kind (D212)."""
+    return NAME.fullmatch(value) is not None or validate.key(value) in kinds
+
+
 def scan(root: Path, manifest: Manifest, kinds: dict[str, Kind], skip: set[Path], notes: list[Note] | None = None) -> tuple[list[Instance], list[Violation], list[Collection]]:
     """Bind and read every markdown and TSV file under the root. `skip` holds the definition files.
 
@@ -802,11 +809,13 @@ def scan(root: Path, manifest: Manifest, kinds: dict[str, Kind], skip: set[Path]
         elif kind is not None and kind.format is not Format.MARKDOWN:
             out.append(Violation(path, "kind-unknown", f"`{manifest.discriminator}: {binding.kind}` names a {kind.format.value} kind, which reads `{kind.format.suffix}` files, not markdown", f"name a markdown kind in `{manifest.discriminator}`, or remove it"))
             continue
+        elif kind is None and not can_name(binding.kind, all_kinds):
+            continue
         elif kind is None or kind is MANIFEST:
             out.append(Violation(path, "kind-unknown", f"`{manifest.discriminator}: {binding.kind}` names no registered kind", f"register `{binding.kind}` in the manifest, fix `{manifest.discriminator}`, or add the path to ignore"))
             continue
         named = None if kind.field(manifest.discriminator) else (doc.frontmatter or {}).get(manifest.discriminator)  # a field of its own names no kind
-        if binding.collection and isinstance(named, str) and named != binding.kind and (named == ANY_KIND or not kind.is_a(named)):
+        if binding.collection and isinstance(named, str) and can_name(named, all_kinds) and named != binding.kind and (named == ANY_KIND or not kind.is_a(named)):
             # The file says one kind and its folder binds it to another (D138): it is checked as the
             # folder's kind, so say the two disagree rather than check it quietly as the wrong one.
             out.append(Violation(path, "kind-mismatch", f"`{manifest.discriminator}: {named}` names {'a kind' if named in all_kinds else 'no registered kind'}, and `{binding.collection.glob}` binds the file to `{binding.kind}`", f"set `{manifest.discriminator}: {binding.kind}`, or move the file to where `{named}` lives"))

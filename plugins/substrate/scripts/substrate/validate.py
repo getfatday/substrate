@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import harness, parse, steps, systems
 from .adapter import Answer, Item, Said
-from .model import ANY_KIND, RESERVED, Field, FieldType, Format, Instance, Kind, Link, Note, Role, Rule, Source, Violation, reference
+from .model import ANY_KIND, BUILTIN, RESERVED, Field, FieldType, Format, Instance, Kind, Link, Note, Role, Rule, Source, Violation, reference
 
 
 def key(ident: str) -> str:
@@ -55,6 +55,29 @@ def path_key(path: str) -> str:
     return path.removesuffix(".md").casefold()
 
 
+NUMBERS = re.compile(r"[0-9]+(?:\s*,\s*[0-9]+)*")
+NUMBER = re.compile(r"(?:[A-Za-z]+[-_. ]?)?0*([0-9]+)(?![0-9A-Za-z])")
+
+
+def number(ident: str) -> str | None:
+    """The number a file's id starts with, alone or after one word, without leading zeros: 7 for
+    `paper-7`, 12 for `0012-tides`. None for any other id (D215)."""
+    m = NUMBER.match(ident)
+    return m and m[1]
+
+
+def link_items(value: object, many: bool = True) -> list[str]:
+    """Each link a field's value holds, as text: the one, each of a list, or with `many` each number
+    of `7, 12`, as a person writes several in one line (D215)."""
+    if isinstance(value, list):
+        return [x for v in value for x in link_items(v, False)]
+    if isinstance(value, int) and not isinstance(value, bool):
+        return [str(value)]
+    if not isinstance(value, str):
+        return []
+    return re.split(r"\s*,\s*", value.strip()) if many and NUMBERS.fullmatch(value.strip()) else [value]
+
+
 @dataclass(frozen=True)
 class Context:
     kinds: dict[str, Kind]
@@ -64,15 +87,19 @@ class Context:
     since: str = "HEAD"  # the commit that is, as the user named it
     targets: frozenset[str] = frozenset()  # the paths of the adapters the manifest renders for
     paths: dict[str, Instance] = field(default_factory=dict)  # path_key(instance path) -> instance, for wikilinks
+    numbers: dict[str, list[Instance]] = field(default_factory=dict)  # number(instance id) -> the instances that carry it
 
     @classmethod
     def of(cls, kinds: dict[str, Kind], instances: Iterable[Instance], discriminator: str, before: Mapping[str, Answer[Item]] | None = None, since: str = "HEAD", targets: Iterable[str] = ()) -> Context:
         index: dict[str, dict[str, Instance]] = {}
         paths: dict[str, Instance] = {}
+        numbers: dict[str, list[Instance]] = {}
         for inst in instances:
             index.setdefault(inst.kind, {}).setdefault(key(inst.id), inst)
             paths.setdefault(path_key(inst.path), inst)
-        return cls(kinds, index, discriminator, before or {}, since, frozenset(targets), paths)
+            if (n := number(inst.id)) is not None:
+                numbers.setdefault(n, []).append(inst)
+        return cls(kinds, index, discriminator, before or {}, since, frozenset(targets), paths, numbers)
 
     def was(self, path: str) -> Answer[Item]:
         """What a file said before the change. Not known when git holds no commit, or nobody asked."""
@@ -84,7 +111,9 @@ class Context:
 
     def resolve(self, target: str, ident: str, source: str | None = None) -> Instance | None:
         """The instance named `ident` whose kind is `target` or extends it. `source` is the path of
-        the file that holds the link, which a markdown link is relative to.
+        the file that holds the link, which a markdown link is relative to. A number names the one
+        file of the kind that carries it: `7` is `paper-7`. Two that carry it, or a link that says no
+        kind, name none (D215).
 
         An instance of a kind that failed to load matches any target: its kind's own violation
         already fails the run, and a cascade of unresolved links would only hide it.
@@ -101,7 +130,10 @@ class Context:
             kind = self.kinds.get(kind_name)
             if k in by_key and (kind is None or kind.is_a(target)):
                 return by_key[k]
-        return None
+        if target == ANY_KIND or not k.isdecimal():
+            return None
+        found = [i for i in self.numbers.get(k.lstrip("0") or "0", ()) if (kind := self.kinds.get(i.kind)) is None or kind.is_a(target)]
+        return found[0] if len(found) == 1 else None
 
 
 def _is_date(v: str) -> bool:
@@ -114,7 +146,7 @@ def _is_date(v: str) -> bool:
     return True
 
 
-def _strs(v: object) -> bool:
+def _strs(v: object, f: Field | None = None) -> bool:
     return isinstance(v, list) and all(isinstance(x, str) for x in v)
 
 
@@ -124,10 +156,10 @@ TYPE_CHECKS: dict[FieldType, Callable[[object, Field], bool]] = {
     FieldType.DATE: lambda v, f: type(v) is datetime.date or (isinstance(v, str) and _is_date(v)),
     FieldType.NUMBER: lambda v, f: isinstance(v, int) and not isinstance(v, bool),
     FieldType.BOOL: lambda v, f: isinstance(v, bool),
-    FieldType.LINK: lambda v, f: isinstance(v, str),
-    FieldType.LINKS: lambda v, f: _strs(v),
-    FieldType.LIST: lambda v, f: _strs(v),
-    FieldType.MAPPING: lambda v, f: isinstance(v, dict),
+    FieldType.LINK: lambda v, f: isinstance(v, (str, int)) and not isinstance(v, bool),
+    FieldType.LINKS: lambda v, f: isinstance(v, list) and len(link_items(v)) == len(v) or isinstance(v, int) and not isinstance(v, bool) or isinstance(v, str) and NUMBERS.fullmatch(v.strip()) is not None,
+    FieldType.LIST: lambda v, f: isinstance(v, list) and all(isinstance(x, (str, int, datetime.date)) and not isinstance(x, bool) for x in v),
+    FieldType.MAPPING: lambda v, f: isinstance(v, dict) or isinstance(v, list) and all(isinstance(x, dict) for x in v),
     FieldType.RECORD: lambda v, f: isinstance(v, list) and all(isinstance(x, dict) for x in v),
 }
 
@@ -205,7 +237,8 @@ def field_type(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
         yield from _cell_type(inst, kind)
         return
     for f in kind.fields:
-        if f.name in inst.fields and not TYPE_CHECKS[f.type](inst.fields[f.name], f):
+        fits = _strs if f.type is FieldType.LIST and kind.name in BUILTIN else TYPE_CHECKS[f.type]  # a kind's or a manifest's list is read as text
+        if f.name in inst.fields and not fits(inst.fields[f.name], f):
             want = f"one of {', '.join(f.values)}" if f.values else f"a {f.type.value}"
             got = inst.fields[f.name]
             yield Violation(inst.path, "field-type", f"`{f.name}` is {_shown(got)}, not {want}", f"make `{f.name}` {want}" + (", in quotes" if isinstance(got, datetime.date) else ""))
@@ -462,11 +495,7 @@ def work_traced(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]
 
 def _link_values(inst: Instance, kind: Kind) -> Iterator[tuple[Field, str]]:
     for f in kind.links:
-        value = inst.fields.get(f.name)
-        if isinstance(value, str):
-            yield f, value
-        elif _strs(value):
-            yield from ((f, v) for v in value)
+        yield from ((f, v) for v in link_items(inst.fields.get(f.name), f.type is FieldType.LINKS))
 
 
 def link_unresolved(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:

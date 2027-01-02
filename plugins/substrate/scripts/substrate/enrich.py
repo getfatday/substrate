@@ -40,6 +40,7 @@ import enum
 import json
 import re
 import sys
+from collections import Counter
 from collections.abc import Iterator, Mapping
 from dataclasses import asdict, dataclass, field
 from functools import partial
@@ -47,7 +48,7 @@ from pathlib import Path
 
 from . import bind, index, lint, parse, routes
 from .model import Field, FieldType, Instance, Kind, Manifest, Source
-from .validate import key
+from .validate import key, link_items, number
 
 HEADER = "# Substrate enrichment proposals"
 KEYS = ("instance_file", "kind", "field", "current_value", "proposed_value", "proposed_create", "reason", "confidence", "confirmed")
@@ -276,6 +277,7 @@ def propose(host: Host, inst: Instance, kind: Kind, config: Settings, only: str 
         if (only and f.name != only) or f.name in config.skip_fields:
             continue
         named = {key(t.id) for t in host.of(f.target)}  # what check resolves, the file itself included
+        carried = Counter(number(t.id) for t in host.of(f.target))  # and a number one file carries (D215)
         ids = {key(t.id): t.id for t in host.of(f.target) if t.file != inst.file}  # what a proposal may name
         value = inst.frontmatter.get(f.name)
 
@@ -287,9 +289,8 @@ def propose(host: Host, inst: Instance, kind: Kind, config: Settings, only: str 
             else:
                 yield made(None, None, title(inst.file.stem), "no_match: propose creating a new target", Confidence.NONE)
             continue
-        for item in value if isinstance(value, list) else [value]:
-            item = str(item)
-            if key(item) in named:
+        for item in link_items(value, f.type is FieldType.LINKS):
+            if key(item) in named or item.isdecimal() and carried[number(item)] == 1:
                 continue
             name, form = meant(item), "wikilink" if WIKILINK.fullmatch(item.strip()) else "link"
             if key(name) in ids:
@@ -457,7 +458,7 @@ def apply(host: Host, proposals: list[dict], dry_run: bool = False) -> Tally:
             text = writes.get(path) or path.read_text(encoding="utf-8")
             current = (parse.parse_document(text).frontmatter or {}).get(f.name)
             if f.type is FieldType.LINKS:
-                items = [str(v) for v in current] if isinstance(current, list) else [] if current in (None, "") else [str(current)]
+                items = [v for v in link_items(current) if v]
                 old = p.get("current_value")
                 items = [str(value) if v == old else v for v in items] if old in items else items + ([str(value)] if str(value) not in items else [])
                 value = items

@@ -147,6 +147,8 @@ def link(values: list[tuple[str, str]], ctx: validate.Context) -> tuple[str | No
     """The type whose files all of `values` name, each with the path of the file that holds it, ANY_KIND
     when they are of several, and the values that name no file. None when the field names no files: too
     few of its values do, or one names the file it is in, as a title does."""
+    if all(v.isdecimal() for _, v in values):
+        return _numbered(values, ctx)
     found, lost = [], []
     for path, value in values:
         target = ctx.resolve(ANY_KIND, value, path)
@@ -162,6 +164,18 @@ def link(values: list[tuple[str, str]], ctx: validate.Context) -> tuple[str | No
         if all(ctx.resolve(kind, value, path) for path, value, _ in found):
             return kind, lost
     return ANY_KIND if found else None, lost
+
+
+def _numbered(values: list[tuple[str, str]], ctx: validate.Context) -> tuple[str | None, list[tuple[str, str]]]:
+    """`link` for values that are numbers: the one type whose files carry them. None when two types'
+    files do, since a number alone does not say which, or when a file gives its own number."""
+    fits = []
+    for kind in ctx.index:
+        named = [(path, v, ctx.resolve(kind, v)) for path, v in values]
+        lost = [(path, v) for path, v, target in named if target is None]
+        if len(lost) <= (1 - NEARLY) * len(values):
+            fits.append((kind, lost, any(target and target.path == path for path, _, target in named)))
+    return (None, []) if len(fits) != 1 or fits[0][2] else fits[0][:2]
 
 
 def states(now: Counter[str], seen: Seen | None) -> list[str]:
@@ -182,7 +196,8 @@ def guess(texts: list[tuple[str, str]], type_: str, seen: Seen | None, ctx: vali
         return {"type": type_}, ""
     target, lost = link(texts, ctx)
     if target and not lost:
-        return {"type": "link" if type_ == "string" else "links", "target": target}, ""
+        one = type_ == "string" and len({path for path, _ in texts}) == len(texts)
+        return {"type": "link" if one else "links", "target": target}, ""
     if target:
         of = "files" if target == ANY_KIND else f"{target} files"
         return {"type": type_}, f"{len(texts) - len(lost)} of {len(texts)} values name {of}, and `{lost[0][1]}` in {lost[0][0]} names no file"

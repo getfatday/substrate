@@ -322,10 +322,10 @@ def _type_of(value: object) -> str:
         return "number"
     if isinstance(value, datetime.date):
         return "date"
+    if isinstance(value, dict) or isinstance(value, list) and value and all(isinstance(v, dict) for v in value):
+        return "mapping"
     if isinstance(value, list):
         return "list"
-    if isinstance(value, dict):
-        return "mapping"
     return "string"
 
 
@@ -352,6 +352,7 @@ def derive(name: str, rows: list[Row], docs: dict[str, parse.Document | Instance
     filled: collections.Counter[str] = collections.Counter()  # files that give it a value
     types: dict[str, collections.Counter[str]] = collections.defaultdict(collections.Counter)
     texts: dict[str, list[tuple[str, str]]] = collections.defaultdict(list)  # each text a key holds, with its file
+    numbers: dict[str, list[tuple[str, str]]] = collections.defaultdict(list)  # each number a key holds, `7, 12` as two
     named = {str(fm[discriminator]) for fm in with_fm.values() if discriminator in fm}
     own_key = len(named) > 1 and not named & {*BUILTIN, *ctx.kinds}  # several values that name no kind: the files' own field, not a typo
     for path, fm in with_fm.items():
@@ -359,10 +360,11 @@ def derive(name: str, rows: list[Row], docs: dict[str, parse.Document | Instance
             if key == discriminator and not own_key:
                 continue
             counts[key] += 1
-            empty = value in ("", [])
+            empty = value in (None, "", [])
             filled[key] += not empty
             types[key][_type_of(value)] += not empty  # an empty value still names a type, for a key never filled
             texts[key] += [(path, v) for v in (value if isinstance(value, list) else [value]) if isinstance(v, str) and v]
+            numbers[key] += [(path, v) for v in validate.link_items(value) if v.isdecimal()]
     core = {k for k, n in filled.items() if n == len(with_fm)} if with_fm and len(with_fm) >= CORE_SHARE * len(docs) else set()
     own = next((r for r in rows if r.required is not None), None)
     given = {f["name"]: f for r in reversed(rows) for f in r.fields}
@@ -374,8 +376,10 @@ def derive(name: str, rows: list[Row], docs: dict[str, parse.Document | Instance
         type_ = max(types[key], key=lambda t: (types[key][t], t == "string")) if types[key] else "string"
         if type_ == "number" and types[key]["string"]:
             type_ = "string"
-        now, fix = collections.Counter(v for _, v in texts[key]), given.get(key, {})
         seen = infer.seen(dict(texts[key]), past) if key == status and type_ == "string" else None
+        if seen is None and type_ in ("string", "list") and numbers[key] and all(validate.NUMBERS.fullmatch(v.strip()) for _, v in texts[key]):
+            texts[key] = numbers[key]  # `7` in one file and `7, 12` in the next: each number may name a file
+        now, fix = collections.Counter(v for _, v in texts[key]), given.get(key, {})
         f, near = ({}, "") if "type" in fix else infer.guess(texts[key], type_, seen, ctx)
         if life and seen and "type" not in fix:
             f = {"type": "enum", "values": infer.states(now, seen)}
@@ -393,7 +397,7 @@ def derive(name: str, rows: list[Row], docs: dict[str, parse.Document | Instance
     elif len(readable) >= map_probe.MIN_MEMBERS:
         shared = set.intersection(*(set(d.sections) for d in readable))
         sections = [s for s in readable[0].sections if s in shared and _kept(s)]
-    answers = {"name": name, "description": rows[0].description, "files": [r.glob for r in rows], "fields": fields}
+    answers = {"name": name, "description": rows[0].description, "files": [r.glob for r in rows], "index": False, "fields": fields}  # a folder that had no index.md gets none, and one it had is a file like the others (D214)
     if sections:
         answers["sections"] = [{"heading": s, "required": True, "about": f"In every {name} file the map read."} for s in dict.fromkeys(sections)]
     if held:
@@ -744,7 +748,7 @@ def confirm(root: Path, draft_id: str) -> int:
         answers = root / ".substrate" / "kinds" / p.name / "answers.json"
         bound = (row.glob, p.name) in {(c.glob, c.kind) for c in current.collections}
         if p.answers is not None:
-            # define appends the globs the manifest lacks, so a kind's rows go in one at a time,
+            # define adds the globs the manifest lacks at the end, so a kind's rows go in one at a time,
             # each after the rows above it. The answers file ends with every glob, for define to re-run.
             upto = {**p.answers, "files": p.answers["files"][:p.rows.index(i) + 1]}
         elif not bound and answers.is_file():  # a kind an earlier confirm wrote: its answers take the glob
@@ -761,7 +765,7 @@ def confirm(root: Path, draft_id: str) -> int:
         if upto is not None:
             _write(answers, json.dumps(upto, indent=2, ensure_ascii=False) + "\n")
             try:
-                steps, current = define.write(root, upto, current)  # one index and check, below
+                steps, current = define.write(root, upto, current, in_order=True)  # one index and check, below
             except define.DefineError as e:
                 print(f"confirm: {p.name}: {e}. The kinds above it were written; fix row {i + 1}, then show and confirm again.")
                 return 2

@@ -9,7 +9,8 @@ did not break before, or leaves broken a part of the file the call changes:
                         refuses a move that skips a state; `check`, which sees two versions, cannot.
     kind-change         the discriminator names one kind before the call and another after it. A
                         retype swaps the lifecycle that governs the file, so it is never one edit.
-    kind-unknown        the discriminator names no registered kind, and did not name it before.
+    kind-unknown        the discriminator names no registered kind, and did not name it before. A
+                        value no kind could have as its name is the file's own (bind.can_name).
     field-required, field-type, field-unknown, section-required, a frontmatter that no longer parses
                         each one the edit introduces, and each one the file had already in a part
                         the edit changes, the frontmatter or the body, unless the edit fixes one
@@ -211,15 +212,16 @@ def verdict(root: Path, call: Call) -> list[Violation]:
         return []
     kinds, _, _ = bind.load_kinds(manifest, root)
     after, before = _document(call.after), _document(call.before)
-    key = manifest.discriminator
-    was, now = _named(before, key), _named(after, key)
-    if was is not None and now is not None and was != now:
-        return [Violation(rel, "kind-change", f"`{key}` changes from `{was}` to `{now}`, which swaps the kind that governs the file", f"set `{key}` back to `{was}`, or write the file anew as a `{now}` where that kind keeps its files")]
+    key, every = manifest.discriminator, {**BUILTIN, **kinds}
     frontmatter = next((d.frontmatter for d in (after, before) if isinstance(d, parse.Document)), None)
     collections = [(bind.glob_regex(c.glob), c) for c in manifest.collections]
     binding = bind.bind(rel, frontmatter, manifest.discriminator, collections)
-    kind = binding and {**BUILTIN, **kinds}.get(binding.kind)
-    if kind is None and binding is not None and binding.collection is None and now is not None and now != was:
+    kind = binding and every.get(binding.kind)
+    was, now = _named(before, key), _named(after, key)
+    own = kind is not None and kind.field(key) is not None  # a field of the kind's own names no kind (D179)
+    if was is not None and now is not None and was != now and not own and bind.can_name(was, every):
+        return [Violation(rel, "kind-change", f"`{key}` changes from `{was}` to `{now}`, which swaps the kind that governs the file", f"set `{key}` back to `{was}`, or write the file anew as a `{now}` where that kind keeps its files")]
+    if kind is None and binding is not None and binding.collection is None and now is not None and now != was and bind.can_name(now, every):
         return [Violation(rel, "kind-unknown", f"`{key}: {now}` names no registered kind", f"define `{now}` first, or fix `{key}`")]
     if kind is None or kind is MANIFEST:
         return []

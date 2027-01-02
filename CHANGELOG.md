@@ -2,6 +2,17 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:setup` in a repository that uses Substrate to bring its files up to date.
 
+## 0.24.1
+
+### Fixed
+
+- **Setup no longer fails files that use `type:` for something of their own.** A value such as `type: Field Report` names no Substrate type, so the file passes, and you can edit it and commit it. A misspelled name of a type still fails.
+- **A link can be a file's number.** In a field that links to papers, `7` names `paper-7` or `0007-tides`, and `7, 12` is two links. `/substrate:map` finds such fields, and the check then refuses a number that names no file.
+- **`/substrate:map` writes only what its draft shows.** It no longer adds an `index.md` to your folders, and one you had is checked like the other files.
+- **`/substrate:map` guesses better types.** A field that many files leave empty takes its type from the files that fill it. A list of numbers, or of names with links, passes under the type it gets. Files that share a year or a number in their names are no type of their own.
+- **A new type for a folder inside another type's folder works at once.** `/substrate:define` puts it above the broader one in the manifest, and says so. Before, it got no files and you had to move the row.
+- **A template can hold placeholders such as `date: {the day it was settled}`.** The check used to call that frontmatter broken.
+
 ## 0.24.0
 
 ### New
