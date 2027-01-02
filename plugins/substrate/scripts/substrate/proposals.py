@@ -321,6 +321,12 @@ def _document(path: Path) -> parse.Document | None:
         return None
 
 
+def _held(kind: Kind, path: str, doc: parse.Document | Instance) -> dict[str, object]:
+    """What a file of a kind in the draft gives for each of its fields, from its frontmatter, its text or its own path."""
+    texts = parse.extract(tuple(f for f in kind.fields if f.source is not Source.TABLE), doc)
+    return texts | {f.name: given for f in kind.fields if f.source is Source.PATH and (given := f.given(path))}
+
+
 def _type_of(value: object) -> str:
     if isinstance(value, bool):
         return "bool"
@@ -530,6 +536,11 @@ def survey(root: Path, draft: Draft) -> Survey:
             kind = None
         else:
             kinds[name] = kind
+            elsewhere = [f for f in kind.fields if f.source in (Source.BODY, Source.PATH)]  # a field the owner added, which no frontmatter shows
+            gives = [_held(kind, p, d) for p, d in docs[name].items() if d is not None] if elsewhere else []
+            for f in elsewhere:
+                said = (v for g in gives for v in validate.link_items(g.get(f.name)) if f.source is Source.BODY or (root / v).is_file())
+                evidence[f.name] = dataclasses.replace(evidence[f.name], now=collections.Counter(said))
         planned.append(Planned(name, tuple(rows), globs, None, kind, answers, evidence))
     for i, row in enumerate(members):
         if not row:
@@ -537,7 +548,7 @@ def survey(root: Path, draft: Draft) -> Survey:
 
     violations: list[Violation] = []
     if not problems:
-        instances = [dataclasses.replace(i, fields={f.name: v for f in kinds[i.kind].fields if (v := f.given(i.path) if f.source is Source.PATH else i.frontmatter.get(f.name)) is not None}) if i.kind in fresh else i for i in instances]
+        instances = [dataclasses.replace(i, fields=_held(kinds[i.kind], i.path, i)) if i.kind in fresh else i for i in instances]
         unmatched, _ = bind.unmatched(root, sim, empty, instances, None)
         told = heard.of(root, m, kinds)
         ctx = validate.Context.of({**BUILTIN, **kinds}, host.definitions + instances + told.instances(), sim.discriminator, elsewhere=told.meant)
@@ -676,7 +687,7 @@ def view(s: Survey) -> str:
             out += [f"| {f['name']} | {_shown(f)} | {'yes' if f['required'] else 'no'} | {f['about']} |" for f in fields] or []
             if p.answers.get("sections"):
                 out += ["", "Required sections: " + ", ".join(f"`{x['heading']}`" for x in p.answers["sections"]) + "."]
-            guessed = [{k: f[k] for k in ("name", "type", "values", "target", "follows") if k in f} for f in fields if "values" in f or "target" in f]
+            guessed = [f if "path" in f or "pattern" in f else {k: f[k] for k in ("name", "type", "values", "target", "follows") if k in f} for f in fields if "values" in f or "target" in f]
             if guessed:
                 out += ["", "To correct a state, a link or a move, copy these keys into the kind's row in the draft and edit them:", "", "```json",
                         '"fields": ' + json.dumps(guessed, ensure_ascii=False) + ("," if "lifecycle" in p.answers else ""),

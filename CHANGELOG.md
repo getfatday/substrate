@@ -2,6 +2,12 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:setup` in a repository that uses Substrate to bring its files up to date.
 
+## 0.29.1
+
+### Fixed
+
+- **`/substrate:map` counts links that a file's path or text gives.** You can say that a translation follows the page of the same name in another folder, or that a line such as `See also:` holds a link. The draft said "0 seen" for those, also when they worked. Now it gives the number. The lines it offers to copy when you correct a link also hold the whole link, so pasting them loses nothing.
+
 ## 0.29.0
 
 ### New
