@@ -4,7 +4,7 @@ The index is L0 of progressive disclosure: one row per kind, with the skill a ki
 has (kindskill.py), and one per instance of a playbook, principle or skill kind, or of a kind that
 extends one. Each kind's skill points here, so a request that names a second kind reaches it. It is generated beside the
 manifest (`.substrate/manifest.md` gives `.substrate/index.md`) and never edited by hand, so
-`check` reports `index-stale` when the committed file is not what `render` returns.
+`check` reports `index-stale` when the committed file is not what `render` returns (behind.py).
 
 A model-visible instance costs input tokens in every session, whether or not it runs, because
 the harness lists its name and description. The manifest's `budget` caps the sum, and `check`
@@ -139,11 +139,8 @@ def cost(kinds: dict[str, Kind], instances: Iterable[Instance]) -> int:
 
 
 def violations(root: Path, manifest: Manifest, kinds: dict[str, Kind], instances: list[Instance]) -> list[Violation]:
-    """`index-stale` when the committed index differs from `render`, and `budget-exceeded`."""
+    """`budget-exceeded`. An index that is behind is behind.py's to tell."""
     out = []
-    file = path(manifest)
-    if file.is_file() and file.read_text(encoding="utf-8") != render(root, manifest, kinds, instances):
-        out.append(Violation(display(file, root), "index-stale", "the index is not what the kinds and their instances generate", "regenerate it with `substrate index`"))
     spent = cost(kinds, instances)
     if manifest.budget is not None and spent > manifest.budget:
         out.append(Violation(

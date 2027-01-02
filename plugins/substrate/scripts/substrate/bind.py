@@ -22,6 +22,7 @@ from .model import (
     ANY_KIND,
     BUILTIN,
     CAPS,
+    NESTED,
     KIND,
     MANIFEST,
     SCHEMA_VERSION,
@@ -279,11 +280,15 @@ def load_manifest(path: Path, root: Path, text: str | None = None, pending: Cont
     missing = [t for t, file in zip(f.get("targets", []), targets) if not file.is_file()]
     if missing:
         return bad(f"target `{missing[0]}` does not exist beside the manifest")
+    also = tuple((path.parent / a).resolve() for a in f.get("also", []))
+    for given, file in zip(f.get("also", []), also):
+        if not (file.name.endswith(NESTED) and file.is_file() and file.with_name(file.name.removesuffix(NESTED)).is_dir()):
+            return bad(f"`also` names `{given}`, which is no `x{NESTED}` beside a folder `x`")
     try:
         caps = Caps(**{attr: f[key] for key, attr in CAPS.items() if key in f})
     except ValueError as e:
         return bad(str(e))
-    return Manifest(path, f["discriminator"], collections, tuple(f.get("ignore", [])), kinds, f.get("budget"), targets, host, caps, one_offs, bound), []
+    return Manifest(path, f["discriminator"], collections, tuple(f.get("ignore", [])), kinds, f.get("budget"), targets, host, caps, one_offs, bound, also), []
 
 
 def load_targets(manifest: Manifest, root: Path, kinds: dict[str, Kind], instances: list[Instance]) -> tuple[list[Instance], list[Violation]]:

@@ -38,7 +38,7 @@ import hashlib
 import json
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 
 
@@ -242,6 +242,13 @@ def stamp(text: str, provenance: Provenance, path: str | Path) -> str:
     opening, closing = syntax(path)
     body, _ = split(text, path)
     return f"{normal(body)}\n{opening}{MARKER} {provenance.to_json()}{closing}\n"
+
+
+def again(text: str, path: Path, now: str) -> str:
+    """The new text of a file that carries a stamp, with that stamp brought up to date. The version stays, since it is the
+    one this repository's copy came with."""
+    files = covered(path) | {path.name: normal(text).encode()}
+    return stamp(normal(text), replace(peek(path), generated_at=now, source_hash=digest(files)), path)
 
 
 def read(path: Path) -> Provenance | None:

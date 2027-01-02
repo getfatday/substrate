@@ -18,8 +18,8 @@
 
 `check` prints one line per violation (file, rule id, message, fix hint), then one per note, a
 correct state worth saying such as a new kind with no file yet. It exits 1 when there is any
-violation, 0 when there is none, and 2 when it cannot run. A file that fell behind one it
-`depends-on` gets a note (behind.py). A status change is measured
+violation, 0 when there is none, and 2 when it cannot run. A thing that is behind what it is made
+from, written from or tested with gets a note, or fails where a rule refuses it (behind.py). A status change is measured
 from the files at REV (default HEAD, skipped when the root has no git history). Against HEAD it is one move of the type's life
 cycle, since a commit is one, and against any other REV a chain of moves. `--staged` checks
 the files as the index holds them, which is what the pre-commit hook runs, and ends a failing run
@@ -29,7 +29,7 @@ it, and reports nothing else (D92). It exits 2 on a kind the host does not regis
 is not a file. Where the host registers its own kind under a name the library ships, it prints a
 note per file, checks nothing and exits 0, since the file follows the library's template, not the
 host's kind (D91). `index` writes the disclosure
-index beside the manifest and exits 0, or 2 when the manifest does not load. `routes` writes the
+index beside the manifest, and again each type's skill that is behind its type, and exits 0, or 2 when the manifest does not load. `routes` writes the
 routing table beside the manifest the same way. `render` writes the library as each of the
 manifest's target adapters reads it, a folder per target beside the manifest (rendered.py).
 `supersession` and `contradiction` are the lint skill's scanners, which its bundle's scripts run.
@@ -54,16 +54,17 @@ import os
 import sys
 import traceback
 from dataclasses import asdict, dataclass, field, replace
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import behind, bind, bring_in, changed, children, contradiction, enrich, git, githooks, guard, harness, heard, index, inherit, kindskill, parts, provenance, rendered, routes, steps, supersession, systems, validate
 from .git import Git, GitError
-from .model import ANY_KIND, BUILTIN, LIBRARY_KINDS, WORKFLOW_KINDS, Instance, Kind, Link, Manifest, Note, Violation
+from .model import ANY_KIND, BUILTIN, LIBRARY_KINDS, TESTED, WORKFLOW_KINDS, Behind, Instance, Kind, Link, Manifest, Note, Violation
 
 # Each command and what it does, as `--help` and the dictionary (dictionary.py) print it.
 COMMANDS = {
     "check": "report every violation, one per line",
-    "index": "write the disclosure index beside the manifest",
+    "index": "write the disclosure index beside the manifest, and again each type's skill that is behind",
     "routes": "write the routing table beside the manifest",
     "render": "write the library as each target adapter reads it, a folder per target beside the manifest",
     "guard": "the PreToolUse hook: refuse an edit that breaks its file's kind (reads the hook's JSON on stdin)",
@@ -92,6 +93,7 @@ class Report:
     heard: heard.Heard | None = None  # what other systems last said, which is read only when somebody looks
     outside: tuple[Instance, ...] = ()  # the things in other systems that are of a type here
     unfit: dict[str, tuple[Violation, ...]] = field(default_factory=dict)  # by the path of such a thing, how it breaks its type. No file here is at fault, so it fails nothing
+    behind: tuple[Behind, ...] = ()  # each thing here whose link has another end that changed since (behind.py)
 
     @property
     def things(self) -> tuple[Instance, ...]:
@@ -143,31 +145,36 @@ def check(root: Path, manifest_path: Path, paths: tuple[Path, ...] = (), base: s
     def under(file: str) -> bool:
         return any((root / file).is_relative_to(p) for p in wanted)
 
-    late = behind.notes(root, bind.display(manifest.path, root), instances, ctx)
-    notes += [n for n in late if under(n.file) or n.file == bind.display(manifest.path, root)]
+    late, waiting = behind.written(root, bind.display(manifest.path, root), instances, ctx)
+    notes += [n for n in waiting if under(n.file) or n.file == bind.display(manifest.path, root)]
     notes += [n for n in links if under(n.file)]
     picked = [i for i in instances if under(i.path)]
     reported = [v for v in scanned if v.rule_id == "collection-unmatched" or under(v.file)]
-    violations = found + unread + reported + unmatched + named + validate.validate(picked + targets, ctx) + index.violations(root, manifest, kinds, instances) + kindskill.violations(root, manifest, kinds) + kindskill.untyped(root, manifest, kinds, instances) + routes.violations(root, manifest, kinds, instances) + rendered.violations(root, manifest, kinds, instances)
-    if reached := systems.typed(kinds, instances):
-        violations += _untried(root, manifest, reached, {v.file for v in violations})
+    violations = found + unread + reported + unmatched + named + validate.validate(picked + targets, ctx) + index.violations(root, manifest, kinds, instances) + kindskill.violations(root, manifest, kinds) + kindskill.untyped(root, manifest, kinds, instances)
+    late += behind.made(root, manifest, kinds, instances)
+    reached, record = systems.typed(kinds, instances), bind.display(bind.beside(manifest.path, "tested.json"), root)
+    try:
+        book = parts.Book.beside(manifest.path)
+    except ValueError as e:  # two branches each wrote a run, and the merge left both
+        wrong, mend = f"it does not read as JSON: {e}", "keep each line that a merge marked, and take its marks out"
+        if reached:
+            violations.append(Violation(record, "adapter-untried", wrong, mend))
+        else:
+            notes.append(Note(record, f"{wrong}. {mend.capitalize()}"))
+    else:
+        never, old = systems.untried(root, manifest, reached, book.adapters, {v.file for v in violations}) if reached else ([], [])
+        violations += never
+        late += [*old, *behind.tested(root, manifest, kinds, instances, book)]
+    refused, told_of = behind.reported(b for b in late if b.how != TESTED and (b.rule or under(b.path)))
+    violations += refused
+    notes += told_of
     violations += [v for v in told.violations(instances) if under(v.file)] + list(told.wrong(bind.display(manifest.path, root)))
     unfit: dict[str, tuple[Violation, ...]] = {}
     for v in validate.validate(outside, ctx):
         unfit[v.file] = (*unfit.get(v.file, ()), v)
     notes += told.unfit(bind.display(manifest.path, root), outside, unfit)
     notes += told.unasked(bind.display(manifest.path, root), picked)
-    return Report(tuple(sorted(violations)), tuple(instances), tuple(validate.links([*instances, *outside], ctx)), manifest, kinds, tuple(sorted(notes)), told, tuple(outside), unfit)
-
-
-def _untried(root: Path, manifest: Manifest, reached: list[systems.System], failing: set[str]) -> list[Violation]:
-    """Each adapter with no passing run of its present text, as the file that `try` and `parts` write has it."""
-    try:
-        book = parts.Book.beside(manifest.path)
-    except ValueError as e:  # two branches each wrote a run, and the merge left both
-        file = bind.display(bind.beside(manifest.path, "tested.json"), root)
-        return [Violation(file, "adapter-untried", f"it does not read as JSON: {e}", "keep each line that a merge marked, and take its marks out")]
-    return systems.untried(root, manifest, reached, book.adapters, failing)
+    return Report(tuple(sorted(violations)), tuple(instances), tuple(validate.links([*instances, *outside], ctx)), manifest, kinds, tuple(sorted(notes)), told, tuple(outside), unfit, tuple(late))
 
 
 class NotChecked(Exception):
@@ -434,6 +441,10 @@ def write_index(root: Path, manifest_path: Path) -> int:
         return 2
     file = index.path(report.manifest)
     file.write_text(index.render(root.resolve(), report.manifest, report.kinds, report.instances), encoding="utf-8")
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for page, _, text in list(behind.skills(root.resolve(), report.manifest, report.kinds)):
+        page.write_text(provenance.again(text, page, now), encoding="utf-8")
+        print(f"{bind.display(page, root.resolve())}: written again.")
     entries = sum(index.indexed(i, report.kinds) for i in report.instances)
     budget = report.manifest.budget
     limit = "" if budget is None else f" of a {budget} budget"

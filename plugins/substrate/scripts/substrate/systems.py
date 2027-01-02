@@ -22,7 +22,7 @@ from pathlib import Path
 
 from . import git, provenance
 from .adapter import ABILITIES, ACTS, Sent
-from .model import Instance, Kind, Manifest, Rule, Violation
+from .model import TRIED, Behind, Instance, Kind, Manifest, Rule, Violation
 
 KIND = "adapter"
 CONTRACT = 1  # the form of question and answer that a program speaks (program.py). A later form goes beside it: a program written for 1 goes on being asked in 1 (D273)
@@ -260,10 +260,11 @@ def _edited(root: Path, system: System) -> str:
         return system.path
 
 
-def untried(root: Path, manifest: Manifest, systems: Iterable[System], runs: Mapping[str, Mapping[str, object]], failing: Collection[str] = ()) -> list[Violation]:
-    """`adapter-untried` for each system whose last passing run, in `runs` by path, was not of its present text. One whose
-    file is in `failing` has other faults to mend first. One that Substrate wrote ran there, so it is let be until an edit."""
-    out = []
+def untried(root: Path, manifest: Manifest, systems: Iterable[System], runs: Mapping[str, Mapping[str, object]], failing: Collection[str] = ()) -> tuple[list[Violation], list[Behind]]:
+    """`adapter-untried` for each system that never ran here, and each whose last passing run, in `runs` by path, is behind
+    its present text. One whose file is in `failing` has other faults to mend first. One that Substrate wrote ran there, so
+    it is let be until an edit."""
+    out, late = [], []
     for s in systems:
         if s.path in failing:
             continue
@@ -275,12 +276,12 @@ def untried(root: Path, manifest: Manifest, systems: Iterable[System], runs: Map
         again = f"run `python3 .substrate/substrate try {s.name}`, and commit what it writes with the adapter"
         then, now = (runs.get(s.path) or {}).get("files"), hashes(root, s)
         if then is None and provenance.ours(s.file):
-            out.append(Violation(_edited(root, s), "adapter-untried", f"`{s.name}` was changed here since Substrate tried it", again))
+            late.append(Behind(s.path, TRIED, tuple((Path(s.path).parent / rel).as_posix() for rel in now), ("it was changed here since Substrate tried it",), again, "adapter-untried", _edited(root, s)))
         elif then is None:
             out.append(Violation(s.path, "adapter-untried", "nobody has tried it", again))
         elif then != now:
             moved = [rel for rel in {**now, **then} if then.get(rel) != now.get(rel)]
-            more = f", and {len(moved) - 1} more file{'s' * (len(moved) > 2)}" * (len(moved) > 1)
-            path = (Path(s.path).parent / moved[0]).as_posix()  # so that a commit answers for the file it changes
-            out.append(Violation(path, "adapter-untried", f"`{s.name}` was tried before this file changed{more}", again))
-    return out
+            paths = tuple((Path(s.path).parent / rel).as_posix() for rel in moved)
+            more = (f"{len(moved) - 1} more file{'s' * (len(moved) > 2)} changed too",) * (len(moved) > 1)
+            late.append(Behind(s.path, TRIED, paths, more, again, "adapter-untried", paths[0]))  # a commit answers for the file it changes
+    return out, late

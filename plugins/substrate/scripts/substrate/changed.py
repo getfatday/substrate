@@ -6,10 +6,12 @@
 
 A commit, a branch, a staged change and an unsaved edit are one question here: what was there, and what is there now.
 For each thing that differs it prints the move, such as `draft -> approved`, then what follows from what its type and its
-links already say: a hook on that move, a subscription to it, a file written or generated from it, a file that names it in
-a link its type marks `follows`, a part of a goal that wants its proof, a text whose test no longer counts, a link that
-now leads nowhere. `check --staged` and `check --base` print the
+links already say: a hook on that move, a subscription to it, each thing that is now behind it (behind.py), a file that
+names it in a link its type marks `follows`, a part of a goal that wants its proof, a link that now leads nowhere. `check --staged` and `check --base` print the
 same lines as notes. It looks at nothing else, so an old gap never shows up under a new change.
+
+A manifest's `also` names others, each for a folder of its own, as `library/workflow.manifest.md` is for
+`library/workflow/`. A change there is told here too, as that manifest reads it.
 
 A thing of a type in another system has no commit. It differs from one when `hear` heard a change in it after that commit
 was made, and it goes to the same hooks and subscriptions as a file.
@@ -21,19 +23,22 @@ from __future__ import annotations
 import argparse
 import functools
 import json
+import os
+import re
 import sys
-from collections.abc import Collection, Container, Iterable, Iterator, Mapping
-from dataclasses import asdict, dataclass
+from collections.abc import Callable, Collection, Container, Iterable, Iterator, Mapping
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
-from . import behind, bind, dispatch, git, githooks, graph, heard, index, kindskill, parse, parts, provenance, validate
+from . import behind, bind, dispatch, git, githooks, graph, heard, kindskill, parse, provenance, validate
 from .adapter import NoAnswer
 from .files import Files
 from .git import Git
 from .heard import Outside
-from .model import BUILTIN, DEPENDS_ON, TEXT_KINDS, HookKind, Kind, Manifest, Note, Violation, linked_from
+from .model import BUILTIN, DEPENDS_ON, NESTED, TESTED, TEXT_KINDS, WRITTEN, Behind, HookKind, Kind, Manifest, Note, Violation, linked_from
 
+WRITES = "scripts/substrate/define.py"  # what the stamp of a file that `define` wrote gives as its source
 HEARD = ("document-created", "document-updated", "lifecycle-changed")  # the events a difference between two commits can be
 
 
@@ -83,6 +88,16 @@ class State:
     @functools.cached_property
     def graph(self) -> graph.Graph:
         return graph.of(self.root, self.report)
+
+    @functools.cached_property
+    def types(self) -> list[kindskill.Source]:
+        return kindskill.held(self.root, self.report.manifest)
+
+    @functools.cached_property
+    def parts(self) -> dict[str, str]:
+        """Each file that is no thing of its own, but that a thing is made from or tried with, and what to call it."""
+        found = dict.fromkeys((p for b in self.report.behind for p in b.of), graph.FILE)
+        return found | {p: "kind" for s in self.types for p in (s.answers, s.logic, *s.steps) if p}
 
 
 def read(root: Path, manifest: Path) -> State | None:
@@ -134,7 +149,7 @@ def since(now: State, rev: str) -> Iterator[Seen]:
 
 def changes(now: State, rev: str) -> Iterator[Seen]:
     """Each thing that differs from `rev`."""
-    told = {e.subject: e for e in Git(now.root).changes(rev).whole() if e.type == "gone" or e.subject in now.graph.things}
+    told = {e.subject: e for e in Git(now.root).changes(rev).whole() if e.type == "gone" or e.subject in now.graph.things or e.subject in now.parts}
     then, at_hand = Git(now.root, rev).get(*told), Files(now.root).get(*told)
     here = {i.path: i for i in now.report.instances}
     kinds = now.report.kinds
@@ -142,10 +157,11 @@ def changes(now: State, rev: str) -> Iterator[Seen]:
         said = then[p].text
         if event.type == "gone":
             kind_name = _bound(now.report.manifest, kinds, p, said) if said is not None else None
-            if kind_name or now.graph.to(p):
-                yield Seen(Change(p, kind_name or "file", "gone"), said or "")
+            if kind_name or p in now.parts or now.graph.to(p):
+                yield Seen(Change(p, kind_name or now.parts.get(p, graph.FILE), "gone"), said or "")
             continue
-        thing, kind = now.graph.things[p], kinds.get(here[p].kind) if p in here else None
+        thing = now.graph.things.get(p) or graph.Thing(p, p, now.parts[p], "", "")
+        kind = kinds.get(here[p].kind) if p in here else None
         if said is None:
             yield Seen(Change(p, thing.type, "new"), "", "", thing.state)
             continue
@@ -153,7 +169,7 @@ def changes(now: State, rev: str) -> Iterator[Seen]:
         before, was = _state(kind, old), str(event.data.get("was", ""))
         if before != thing.state and before:
             yield Seen(Change(p, thing.type, f"{before} -> {thing.state or 'no state'}", was), said, before, thing.state)
-        elif behind.said(said) != behind.said(at_hand[p].text):
+        elif behind.said(said) != behind.said(at_hand[p].text or ""):
             yield Seen(Change(p, thing.type, "edited", was), said, before, thing.state)
         elif was:
             yield Seen(Change(p, thing.type, "moved", was), said, before, thing.state)
@@ -184,25 +200,54 @@ def broken(now: State, found: Iterable[Seen]) -> Iterator[Next]:
 def at_hand(root: Path, manifest: Path, report: object, rev: str) -> tuple[list[Violation], list[Note]]:
     """For `check`: the links it refuses in the change since `rev`, and the next step for each thing that changed.
     Both are empty when git holds no such commit."""
-    now = State(root, manifest, report)
     try:
-        found = list(dict.fromkeys(follows(now, changes(now, rev))))
+        _, found, _ = answer(State(root, manifest, report), rev, told=False)
     except NoAnswer:
         return [], []
     return ([Violation(n.path, "link-unresolved", n.why, n.do) for n in found if n.broken],
             [Note(n.path, f"{n.why}. Next: {n.do}") for n in found if not n.broken])
 
 
-def made(now: State, c: Change) -> Iterator[tuple[str, str]]:
-    """Each generated file that a change to a type, an adapter or a text has left old, with how to write it again."""
-    if c.type in ("kind", "adapter") or c.type in TEXT_KINDS:
-        yield from ((v.file, v.fix_hint) for v in now.report.violations if v.rule_id.endswith("-stale"))
-    name = next((n for n, file in now.report.manifest.kinds.items() if file == now.root / c.path), None)
-    if name in now.report.kinds:
-        page = now.root / kindskill.path(name)
-        text = kindskill.skills(now.root, now.report.manifest, now.report.kinds, index.path(now.report.manifest)).get(name)
-        if text and page.is_file() and provenance.ours(page) and provenance.split(page.read_text(encoding="utf-8"), page)[0].strip() != text.strip():
-            yield bind.display(page, now.root), "run the plugin's `setup` skill, which writes it again"
+def late(now: State, found: Iterable[Change], all_: Iterable[Behind]) -> Iterator[Next]:
+    """What each change has left behind (behind.py), and, of the files `define` writes from a type's answers, what one edit
+    left out. `define` is no part of a repository's copy, so there only the change in hand can show that one end moved alone.
+    The page of a type in TEXT_KINDS is written by hand and not from its answers. Of what names the changed file in
+    `depends-on`, `follows` tells, except where that file changed too and still did not catch up."""
+    found, all_ = list(found), list(all_)
+    touched = {c.path for c in found}
+    for c in found:
+        tests = []
+        for b in all_:
+            if c.path not in b.of or b.how == WRITTEN and b.path not in touched:
+                continue
+            if c.path == bind.display(now.manifest, now.root) and not touched.isdisjoint({*b.of} - {c.path}):
+                continue  # a new type changes the manifest too, and it is the type that has something to say
+            if b.how != TESTED:
+                yield Next(c.path, f"{behind.subject(b)} is behind it", b.do)
+            elif b.path == c.path or b.path not in touched:  # one that changed too is told under its own name
+                tests.append(b)
+        own = next((b for b in tests if b.path == c.path), None)
+        others = {b.path: b for b in tests if b.path != c.path}
+        if own:
+            yield Next(c.path, "its last test is behind it", own.do)
+        if len(others) == 1:
+            yield from (Next(c.path, f"{behind.subject(b)} is behind it", b.do) for b in others.values())
+        elif others:
+            yield Next(c.path, f"the last test of {behind.listed(list(others))} is behind it", f"try each again. For the first, then {next(iter(others.values())).do.removeprefix('try it again, then ')}")
+        for s in now.types:
+            made = [p for p in (s.page, *s.steps) if (now.root / p).is_file()]
+            if s.answers and c.path == s.answers and touched.isdisjoint(made):
+                yield Next(c.path, f"{behind.listed(made)} {'are' if len(made) > 1 else 'is'} behind it", "run the plugin's `define` skill, which writes them again")
+            elif s.answers and c.path in made and s.answers not in touched and not (c.path == s.page and s.name in TEXT_KINDS) and _by_hand(now.root / c.path):
+                rest = [p for p in made if p != c.path]
+                yield Next(c.path, f"`{s.answers}` is behind it" + (f", and {behind.listed(rest)} {'come' if len(rest) > 1 else 'comes'} from that" if rest else ""), f"make the same change in `{s.answers}`, then run the plugin's `define` skill")
+
+
+def _by_hand(file: Path) -> bool:
+    """Whether a file that `define` writes differs from what it wrote. One with no stamp, as Substrate's own types have, is
+    taken for edited. One that came with Substrate has its answers there and not here."""
+    stamp = provenance.peek(file)
+    return stamp is None or stamp.source == WRITES and not provenance.as_written(file)
 
 
 def sets_off(kinds: dict[str, Kind], name: str) -> bool:
@@ -226,8 +271,6 @@ def follows(now: State, found: Iterable[Seen]) -> Iterator[Next]:
     along: dict[str, dict[str, str]] = {}  # a file -> each file a change to it is passed along to, and the link that says so
     for source, path, field in links:
         along.setdefault(source, {}).setdefault(path, field)
-    map_ = parts.parts(now.root, now.report.manifest, kinds, now.report.instances)
-    held, book = parts.texts(now.root, map_), parts.Book.beside(now.manifest)
     for seen in found:
         c, before, after, it = seen.change, seen.before, seen.after, seen.outside
         kind = kinds.get(c.type)
@@ -248,20 +291,12 @@ def follows(now: State, found: Iterable[Seen]) -> Iterator[Next]:
                     yield Next(c.path, f"`{name}` listens for {event} when {s.condition}", f"run its `{s.handler}`")
         for path, field in sorted(along.get(c.path, {}).items()):
             if path not in touched and c.move != "moved":  # a move is no change to what a file says (behind.py)
-                yield (Next(c.path, f"`{path}` is written from it", "read that file again, and update it" + (" if it no longer holds" if it else f" or set its `{behind.CHECKED_AT}`")) if field == DEPENDS_ON
+                yield (Next(c.path, f"`{path}` is behind it", "read that file again, and update it" + (" if it no longer holds" if it else f", and set its `{behind.CHECKED_AT}`" if here[path].frontmatter.get(behind.CHECKED_AT) else f" or set its `{behind.CHECKED_AT}`")) if field == DEPENDS_ON
                        else Next(c.path, f"`{path}` names it in `{field}`", "read that file again, and update it where it no longer holds"))
-        if c.path in held and parts.behind(held[c.path], book):
-            yield Next(c.path, "its last test was of other words", f"try it again, then `parts --tested WHERE {c.path}`")
-        for path, do in made(now, c):
-            if path not in touched:
-                yield Next(c.path, f"`{path}` is made from it", do)
         if it and kind.lifecycle and before and after and after != before and after in kind.lifecycle.reachable(None) and after not in kind.lifecycle.reachable(before):
             yield Next(c.path, f"`{c.type}` has no move from {before} to {after}", "ask whoever made it, or add the move to the type")
         for v in now.report.unfit.get(c.path, ()) if it and not it.told.gone else ():
             yield Next(c.path, f"it does not fit `{c.type}`: {v.message}", f"mend it in {it.system.name}, or change the type")
-        late = [t for p in map_ if c.path in p.steps for t in p.texts if t not in touched and parts.behind(held[t], book)]
-        if late:
-            yield Next(c.path, f"{len(late)} texts were tested under its old rules", "`parts` lists them")
     yield from broken(now, [s for s in found if not s.outside])
 
 
@@ -270,6 +305,46 @@ def lost(report, gone: Collection[str], known: Container[tuple[str, str]] = ()) 
     for path, it in report.heard.linked(report.instances) if gone else ():
         if it.path in gone and it.told.gone and (path, it.path) not in known:
             yield Next(it.path, f"`{path}` still names it", "change that link", True)
+
+
+def nested(now: State, rev: str) -> Iterator[tuple[State, str]]:
+    """The repository as each manifest that `also` names reads it, with its folder, when anything beside that manifest
+    differs from `rev`."""
+    also = now.report.manifest.also
+    moved = [e.subject for e in Git(now.root).changes(rev).whole()] if also else []
+    for file in also:
+        home = bind.display(file.parent, now.root)
+        if home == "." or any(p.startswith(home + "/") for p in moved):
+            if inner := read(file.with_name(file.name.removesuffix(NESTED)), file):
+                yield inner, bind.display(inner.root, now.root)
+
+
+def from_outside(now: State, inner: State, folder: str, found: Iterable[Change]) -> Callable[[str], str]:
+    """Gives a path, or a sentence of the inner repository that names some, as one reads it from the outer root. A command
+    in it gets the two flags that send it to the inner one."""
+    known = {*inner.graph.things, *inner.parts, *(b.path for b in inner.report.behind), *(p for c in found for p in (c.path, c.was) if p)}
+    flags = f" --root {folder} --manifest {bind.display(inner.manifest, now.root)}"
+
+    def path(p: str) -> str:
+        return os.path.relpath(p, now.root) if p.startswith("/") else f"{folder}/{p}" if p in known else p
+
+    return lambda text: re.sub(r"`([^`\n]+)`", lambda m: f"`{m[1]}{flags}`" if m[1].startswith("substrate ") else f"`{path(m[1])}`", text) if "`" in text else path(text)
+
+
+def answer(now: State, rev: str, told: bool = True) -> tuple[list[Change], list[Next], set[str]]:
+    """Each change since `rev`, what it sets off, and the changes that are in other systems, which `told` asks for."""
+    seen = [*changes(now, rev), *(since(now, rev) if told else ())]
+    away = {s.change.path for s in seen if s.outside}
+    found, after, old = {s.change.path: s.change for s in seen}, [*follows(now, seen)], list(now.report.behind)
+    for inner, folder in nested(now, rev):
+        seen = list(changes(inner, rev))
+        out = from_outside(now, inner, folder, [s.change for s in seen])
+        found |= {out(s.change.path): replace(s.change, path=out(s.change.path), was=out(s.change.was)) for s in seen}
+        after += [replace(n, path=out(n.path), why=out(n.why), do=out(n.do)) for n in follows(inner, seen)]
+        old += [replace(b, path=out(b.path), of=tuple(map(out, b.of)), do=out(b.do)) for b in inner.report.behind]
+    after += [*late(now, found.values(), old), *(lost(now.report, away) if told else ())]
+    last = {(n.path, n.why, n.do): n for n in sorted(after, key=lambda n: n.broken)}  # two manifests may both tell of one link, and the one that refuses it counts
+    return list(found.values()), [last[k] for k in dict.fromkeys((n.path, n.why, n.do) for n in after)], away
 
 
 def main(argv: list[str]) -> int:
@@ -287,9 +362,7 @@ def main(argv: list[str]) -> int:
         now = read(at, file) if file.is_file() else None
         if now is None:
             return None
-        found = [*changes(now, args.rev), *since(now, args.rev)]
-        away = {s.change.path for s in found if s.outside}
-        return [s.change for s in found], list(dict.fromkeys([*follows(now, found), *lost(now.report, away)])), away
+        return answer(now, args.rev)
 
     try:
         if args.staged:

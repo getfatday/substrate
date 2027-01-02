@@ -119,15 +119,15 @@ Never resolve a contradiction yourself. Report how many files gained a `contradi
 
 ### Check 7: files behind their sources
 
-A file names the files it is written from in `depends-on`, one link or a list. `check` prints a note for each file that is `behind` one of them: that file changed, in whatever session, and this one has not changed since. A file that `depends on` one that is behind waits for it.
+A file names the files it is written from in `depends-on`, one link or a list. `check` prints a note for each file that is `behind` one of them: that file changed, in whatever session, and this one has not changed since. Once a file has a `checked-at`, only a new one counts, so a typo mended there settles nothing. A file that `depends on` one that is behind waits for it.
 
 Without `--fix`, the notes go into the report and nothing is written. With `--fix` (`/document-lint --behind --fix`):
 
-1. Take a file whose note says `behind`, never one that waits.
+1. Take a file whose note says it is `behind` one it depends on, never one that waits. A note about a file made from others names its own step and is no part of this check.
 2. Read what changed, with the `git diff` command the note gives, then the whole file that is behind.
-3. If the change makes something in the file wrong or incomplete, correct that and nothing else. If the right text is a choice the source does not settle, ask the user. If the file still holds as it is, set `checked-at` as the note says.
+3. If the change makes something in the file wrong or incomplete, correct that and nothing else. If the right text is a choice the source does not settle, ask the user. Then set `checked-at` as the note says: always in a file that has one, and in any other only when the file still holds as it is.
 4. Commit that file, when the user lets you commit. Then run `check` again, since the files that waited for it may now be behind.
-5. Stop when no note says `behind`, and report each file you changed and each that still held.
+5. Stop when no note says that a file is `behind` one it depends on, and report each file you changed and each that still held.
 
 Add `depends-on` to a file only when the user says what it is written from.
 

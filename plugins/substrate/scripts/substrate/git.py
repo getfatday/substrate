@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import os
 import subprocess
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -122,6 +123,22 @@ def blobs(root: Path, specs: Sequence[str]) -> list[tuple[str, str] | None]:
             except GitError:
                 found[spec] = None
     return [found[s] for s in specs]
+
+
+@contextmanager
+def reader(root: Path) -> Iterator[Callable[[str], str | None]]:
+    """Gives the text of one `REV:PATH` at a time, or None, from one git that stays open. For a caller that learns what to
+    ask next from the last answer. Any other asks blobs()."""
+    with subprocess.Popen(["git", "-C", str(root), "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as git:
+        def read(spec: str) -> str | None:
+            git.stdin.write(f"{spec}\n".encode())
+            git.stdin.flush()
+            header = git.stdout.readline().split()
+            if len(header) != 3 or header[1] != b"blob":
+                return None
+            return git.stdout.read(int(header[2]) + 1)[:-1].decode("utf-8", "replace")
+
+        yield read
 
 
 class Git(Adapter):

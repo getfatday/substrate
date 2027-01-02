@@ -2,6 +2,17 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:setup` in a repository that uses Substrate to bring its files up to date.
 
+## 0.29.0
+
+### New
+
+- **Change one thing, and see everything that is now old because of it.** `python3 .substrate/substrate changed`, and each commit, name all of it under the file you changed: files written from it, the index and skills made from it, and texts for agents and adapters that were last tested with the old version. Each line gives the next step. `check` and `parts` say it in the same words, "is behind". Old tests are in `parts` alone, so `check` does not remind you of them. Nothing that passed before is refused now.
+- **Your repository can bring a type's skill up to date without the plugin.** When you edit a type or the manifest, `check` says that the type's skill is behind, and `python3 .substrate/substrate index` writes it again. A skill you edited yourself is left alone.
+- **A mended typo no longer hides an old translation.** Once a file has a `checked-at` line, only a new `checked-at` says that you read its source again. A file without that line works as before, so any edit counts. If you keep `checked-at` in some files, `check` may now name ones that were edited since but never checked again.
+- **A type and its answers stay together.** Edit a type by hand, and `changed` tells you to make the same change in its `answers.json`. Edit the answers, and it names the files to generate again.
+- **`changed` can cover a folder that has a manifest of its own.** Name that manifest in `also` at the top of `.substrate/manifest.md`, such as `also: [../library.manifest.md]` for the folder `library/`.
+- **You can record a test of a type's own page.** `parts --tested` now takes the page of each type you wrote, as it takes a skill.
+
 ## 0.28.0
 
 ### New

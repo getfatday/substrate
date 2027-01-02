@@ -543,7 +543,7 @@ def survey(root: Path, draft: Draft) -> Survey:
         ctx = validate.Context.of({**BUILTIN, **kinds}, host.definitions + instances + told.instances(), sim.discriminator, elsewhere=told.meant)
         own = {i.path for i in instances if i.kind in fresh and kinds[i.kind].field(sim.discriminator)}  # the scan read them before their kind held that field
         violations = [v for v in scanned if v.rule_id != "kind-mismatch" or v.file not in own] + unmatched + validate.validate(instances, ctx)
-        violations += [v for v in index.violations(root, sim, kinds, instances) if v.rule_id != "index-stale"]
+        violations += index.violations(root, sim, kinds, instances)
     return Survey(draft, len(files), tuple(tuple(r) for r in members), tuple(planned), tuple(dropped), tuple(taken),
                   tuple(unmapped), tuple(sorted(set(violations))), tuple(problems))
 

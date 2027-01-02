@@ -313,6 +313,38 @@ def skills(root: Path, manifest: Manifest, kinds: dict[str, Kind], index: Path, 
     return out
 
 
+def uses(root: Path, manifest: Manifest, kinds: dict[str, Kind], name: str) -> tuple[str, ...]:
+    """The files the skill of the kind `name` is made from, its own first: each kind it says something of, and their logic files."""
+    kind = kinds[name]
+    told = [name, *kind.ancestors, *(f.target for f in kind.links), *(s.kind for s in kind.facets), *(c.kind for c in kind.children),
+            *(other for other, _ in linked_from(kinds, name)), *(n for n, k in kinds.items() if k.place(name))]
+    files = [f for n in dict.fromkeys(told) if n in manifest.kinds for f in (manifest.kinds[n], bind.logic_file(manifest.kinds[n])) if f.is_file()]
+    return tuple(bind.display(f, root) for f in (*files, manifest.path))
+
+
+@dataclass(frozen=True)
+class Source:
+    """The files that hold one type, from the root."""
+
+    name: str
+    page: str
+    logic: str
+    answers: str  # what `define` writes the page and the steps from, or empty when there is none
+    steps: tuple[str, ...]
+
+
+def held(root: Path, manifest: Manifest) -> list[Source]:
+    """The files of each type the manifest registers that are under the root."""
+    out = []
+    for name, file in manifest.kinds.items():
+        if file.is_relative_to(root.resolve()):
+            folder = file.with_suffix("")
+            answers = folder / "answers.json"
+            steps = tuple(bind.display(folder / op, root) for op, *_ in OPERATIONS if (folder / op).is_file())
+            out.append(Source(name, bind.display(file, root), bind.display(bind.logic_file(file), root), bind.display(answers, root) if answers.is_file() else "", steps))
+    return out
+
+
 def description(kind: Kind) -> str:
     return ", ".join(kind.triggers)
 
@@ -389,20 +421,20 @@ def listed(root: Path, folders: Iterable[str] = (HOME,)) -> dict[str, str]:
     return out
 
 
-def _folders(root: Path, manifest: Manifest) -> tuple[tuple[str, ...], list[Violation]]:
+def folders(root: Path, manifest: Manifest) -> tuple[tuple[str, ...], list[Violation]]:
     """The folders the targeted harnesses list skills from, Claude Code's first, and `skills-unset`
     for each target that names none. A target that does not read is left out: the check reports it."""
-    folders, out = [HOME], []
+    found, out = [HOME], []
     for file in manifest.targets:
         try:
             a = harness.Harness.read(file)
         except (OSError, parse.ParseError):
             continue
         try:
-            folders += [h for h in homes([a]) if h != HOME]
+            found += [h for h in homes([a]) if h != HOME]
         except harness.RenderError as e:
             out.append(Violation(bind.display(file, root), "skills-unset", str(e).split(";")[0], "set `skills` to the folder where the harness reads a project's skills, such as `.cursor/skills`, or drop the adapter from the manifest's `targets`"))
-    return tuple(dict.fromkeys(folders)), out
+    return tuple(dict.fromkeys(found)), out
 
 
 def _made(kinds: dict[str, Kind], folders: Iterable[str]) -> set[str]:
@@ -413,10 +445,10 @@ def _made(kinds: dict[str, Kind], folders: Iterable[str]) -> set[str]:
 def one_offs(root: Path, manifest: Manifest, kinds: dict[str, Kind], instances: Iterable[Instance]) -> dict[str, str]:
     """Each skill that opens by itself and that neither a kind nor Substrate generates, with its path, by name: what the
     harness lists here, and each skill the manifest binds elsewhere, such as a plugin's own."""
-    folders, _ = _folders(root, manifest)
-    made = _made(kinds, folders)
+    homes_, _ = folders(root, manifest)
+    made = _made(kinds, homes_)
     bound = {i.path: i for i in instances if i.kind in kinds and kinds[i.kind].is_a("skill") and i.frontmatter.get(HIDE) is not True}
-    found = {p: n for n, p in listed(root, folders).items()} | {p: str(i.frontmatter.get("name") or PurePosixPath(p).parent.name) for p, i in bound.items()}
+    found = {p: n for n, p in listed(root, homes_).items()} | {p: str(i.frontmatter.get("name") or PurePosixPath(p).parent.name) for p, i in bound.items()}
     return {n: p for p, n in sorted(found.items()) if p not in made and not provenance.ours(root / p)}
 
 
@@ -435,7 +467,7 @@ def violations(root: Path, manifest: Manifest, kinds: dict[str, Kind]) -> list[V
     named = sorted(n for n, k in kinds.items() if k.triggers)
     if not named:
         return []
-    folders, out = _folders(root, manifest)
+    homes_, out = folders(root, manifest)
     owner: dict[str, str] = {}
     hint = "keep it in one kind's `triggers` (define's answers hold them for a kind define wrote, so change them there and run define again)"
     for name in named:
@@ -444,8 +476,8 @@ def violations(root: Path, manifest: Manifest, kinds: dict[str, Kind]) -> list[V
             first = owner.setdefault(validate.key(t), name)
             if first != name:
                 out.append(Violation(file, "trigger-shared", f"trigger `{t}` is in the skills of both `{first}` and `{name}`, so a request that uses it could reach either", hint))
-    own = _made(kinds, folders)  # a kind's skill is named by its kind's first trigger, which the loop above compares
-    skills = {validate.key(n): (n, p) for n, p in listed(root, folders).items() if p not in own}
+    own = _made(kinds, homes_)  # a kind's skill is named by its kind's first trigger, which the loop above compares
+    skills = {validate.key(n): (n, p) for n, p in listed(root, homes_).items() if p not in own}
     for name in named:
         file = bind.display(manifest.kinds[name], root)
         for t in kinds[name].triggers:

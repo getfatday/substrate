@@ -631,6 +631,7 @@ class Caps:
         return {key: getattr(self, attr) for key, attr in CAPS.items()}
 
 
+NESTED = ".manifest.md"  # how a manifest's name ends that is for the folder beside it: `x.manifest.md` for `x/`
 CAPS = {"max-fanout": "fanout", "max-depth": "depth", "max-stubs": "stubs"}  # manifest key -> Caps field
 
 
@@ -659,6 +660,7 @@ class Manifest:
     caps: Caps = Caps()
     one_offs: dict[str, str] | None = None  # each skill that opens by itself and comes from no type, with why; None when the host keeps no such list
     bound: tuple[Bound, ...] = ()  # the rows of Collections that name a system in place of a folder
+    also: tuple[Path, ...] = ()  # other manifests in this repository, each for the folder of its name beside it, which `changed` reads too
 
 
 @dataclass(frozen=True)
@@ -732,6 +734,22 @@ class Note:
     message: str
 
 
+@dataclass(frozen=True, order=True)
+class Behind:
+    """A link whose other end changed since the thing that holds it was last made, read or tried. behind.py finds each one."""
+
+    path: str  # the thing that holds the link
+    how: str  # MADE, WRITTEN, TESTED or TRIED, which say how the two hang together
+    of: tuple[str, ...]  # the files at the other end
+    why: tuple[str, ...]  # what changed there since, each in a few words
+    do: str  # what brings the two together again
+    rule: str = ""  # the rule by which `check` refuses it. Most are only said
+    file: str = ""  # the changed file a commit answers for, when that is not `path`
+
+
+MADE, WRITTEN, TESTED, TRIED = "made", "written", "tested", "tried"
+
+
 KIND = Kind(
     name="kind",
     description="A kind definition: identity in flat frontmatter, schema in body tables.",
@@ -774,6 +792,7 @@ MANIFEST = Kind(
         Field("ignore", FieldType.LIST),
         Field("budget", FieldType.NUMBER),
         Field("targets", FieldType.LIST),
+        Field("also", FieldType.LIST),
         *(Field(key, FieldType.NUMBER) for key in CAPS),
         Field("collections", FieldType.RECORD, required=True, source=Source.TABLE, pattern="Collections"),
         Field("kinds", FieldType.RECORD, required=True, source=Source.TABLE, pattern="Kinds"),

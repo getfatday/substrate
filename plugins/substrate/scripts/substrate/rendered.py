@@ -30,7 +30,7 @@ import os
 from pathlib import Path
 
 from . import bind, harness, parse, routes
-from .model import Instance, Kind, Manifest, Rule, Violation
+from .model import Instance, Kind, Manifest, Rule
 
 ROUTES = "routes.md"
 RULES = {"render-stale": Rule("Each library copy written for a harness is what its source gives now.", "Agents read the copy, so a change to the source would not reach them.")}
@@ -136,19 +136,3 @@ def write(folder: Path, files: dict[str, File]) -> tuple[int, int]:
         if Path(dirpath) != folder and not os.listdir(dirpath):
             os.rmdir(dirpath)
     return written, len(gone)
-
-
-def violations(root: Path, manifest: Manifest, kinds: dict[str, Kind], instances: list[Instance]) -> list[Violation]:
-    """`render-stale` for each target whose folder beside the manifest is not what `tree` returns."""
-    out = []
-    for adapter in adapters(manifest):
-        try:
-            folder = path(manifest, adapter)
-            if not folder.is_dir() or folder.resolve().is_relative_to(root.resolve()):
-                continue
-            want = tree(root, manifest, kinds, instances, adapter)
-        except harness.RenderError:
-            continue  # capability-unhandled names the step the adapter cannot render
-        if held(folder) != want:
-            out.append(Violation(bind.display(folder, root.resolve()), "render-stale", f"the library rendered for {adapter.harness} is not what the library and its adapter generate", "regenerate it with `substrate render`"))
-    return out

@@ -23,9 +23,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from . import bind, validate
-from .bind import display
 from .index import _row
-from .model import BUILTIN, Instance, Kind, Manifest, Role, Rule, Violation
+from .model import BUILTIN, Instance, Kind, Manifest, Role, Rule
 
 # Rules `check` reports for the whole host, beside the index's.
 RULES = {"routes-stale": Rule("The committed routing table is what the library holds now.", "An old table names playbooks that moved and misses new ones.")}
@@ -171,11 +170,3 @@ def render(kinds: dict[str, Kind], instances: Iterable[Instance], discriminator:
             table = ["| name | when | path | called by |", "|---|---|---|---|", *(_row(r.name, r.when, r.path, ", ".join(r.called_by)) for r in picked)]
         lines += ["", f"## {name}", "", *table]
     return "\n".join(lines) + "\n"
-
-
-def violations(root: Path, manifest: Manifest, kinds: dict[str, Kind], instances: list[Instance]) -> list[Violation]:
-    """`routes-stale` when the committed table differs from `render`."""
-    file = path(manifest)
-    if file.is_file() and file.read_text(encoding="utf-8") != render(kinds, instances, manifest.discriminator):
-        return [Violation(display(file, root), "routes-stale", "the routing table is not what the library generates", "regenerate it with `substrate routes`")]
-    return []
