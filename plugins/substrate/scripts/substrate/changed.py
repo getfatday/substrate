@@ -25,7 +25,9 @@ from . import behind, bind, dispatch, githooks, graph, index, kindskill, parse, 
 from .adapter import NoAnswer
 from .files import Files
 from .git import Git
-from .model import BUILTIN, TEXT_KINDS, HookKind, Kind, Manifest, Note, Violation
+from .model import BUILTIN, TEXT_KINDS, HookKind, Kind, Manifest, Note, Violation, linked_from
+
+HEARD = ("document-created", "document-updated", "lifecycle-changed")  # the events a difference between two commits can be
 
 
 @dataclass(frozen=True)
@@ -156,6 +158,15 @@ def made(now: State, c: Change) -> Iterator[tuple[str, str]]:
         text = kindskill.skills(now.root, now.report.manifest, now.report.kinds, index.path(now.report.manifest)).get(name)
         if text and page.is_file() and provenance.ours(page) and provenance.split(page.read_text(encoding="utf-8"), page)[0].strip() != text.strip():
             yield bind.display(page, now.root), "run the plugin's `setup` skill, which writes it again"
+
+
+def sets_off(kinds: dict[str, Kind], name: str) -> bool:
+    """Whether a type says what a change to a file of the type `name` sets off: what `follows` reads, before any file changes."""
+    kind = kinds[name]
+    heard = [dispatch.condition(s.condition) for k in kinds.values() for s in k.logic.subscriptions if s.event in HEARD and (kind.lifecycle or s.event != "lifecycle-changed")]
+    return (any(h.hook is not HookKind.GUARD for h in kind.hooks)
+            or any(r.field == behind.DEPENDS_ON for _, r in linked_from(kinds, name))
+            or any(c.field != "type" or dispatch.holds(c, {"type": name}, Path()) for c in heard))
 
 
 def follows(now: State, found: Iterable[Seen]) -> Iterator[Next]:

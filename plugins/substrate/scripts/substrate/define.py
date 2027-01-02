@@ -27,6 +27,7 @@ earlier one:
       "sections": [{"heading", "required"?, "about"?, "file"?, "kind"?}, ...],   file and kind: a facet
       "lifecycle": {"field"?: "status", "start": [...], "moves": [{"from", "to", "when"?}, ...]},
       "hooks": [{"from", "to", "hook", "does"?, "skill"?, "message"?}, ...],     on lifecycle moves
+      "sets-off": "nothing",                           Optional: somebody said that nothing follows from a change to a file
       "index": "Optional: false when a program reads every file of the folder, or many branches add files to
                                                        it at once: the folder gets no index.md",
       "good": "Optional: what a good file lets its reader do, in one line",
@@ -75,7 +76,8 @@ such as `rfcs` for `rfcs/*.md`, gets an `index.md` with an empty `## Contents` s
 create operation fills, unless the folder holds one already; the manifest's `ignore` list keeps
 that index, and one the folder held already with no `type:` line, from being checked as a file of
 the kind (D41, D49). With `"index": false`, the kind's own folders get none. Once every kind is written, it regenerates the index and runs `check`
-once, and prints what it reports.
+once, and prints what it reports. It ends with a question about each new kind for which neither the
+answers nor another kind say what a change to a file of it sets off. A kind the host had is never asked about.
 
 The same answers give the same files, so a re-run changes nothing. A file the run would
 change that a person edited, or that Substrate did not write, is a conflict: the run writes
@@ -96,7 +98,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import bind, index, kindskill, parse, provenance, validate
+from . import behind, bind, changed, index, kindskill, parse, provenance, validate
 from .adapt import RenderError
 from .children import child_glob, globs as child_globs
 from .cli import Report, check
@@ -283,7 +285,7 @@ def parse_answers(data: object, manifest: Manifest, reserve: bool = True, hosted
     `reserve`, a new kind may not take a name `reserved` refuses; Substrate's own kinds pass False.
     `hosted` holds the globs other kinds' children bind to this kind (`hosted()`), which `files`
     need not list."""
-    top = _take(data, "answers", {"name": str, "extends": str, "display": str, "description": str, "why": str, "purpose": str, "format": str, "writer": str, "template": str, "files": object, "lines-max": int, "rules": list, "naming": str, "triggers": list, "fields": list, "sections": list, "lifecycle": dict, "hooks": list, "scoped": list, "children": list, "mode": str, "phases": list, "typed": bool, "good": str, "lessons": list, "index": bool}, ("name", "description"))
+    top = _take(data, "answers", {"name": str, "extends": str, "display": str, "description": str, "why": str, "purpose": str, "format": str, "writer": str, "template": str, "files": object, "lines-max": int, "rules": list, "naming": str, "triggers": list, "fields": list, "sections": list, "lifecycle": dict, "hooks": list, "scoped": list, "children": list, "mode": str, "phases": list, "typed": bool, "good": str, "lessons": list, "index": bool, "sets-off": str}, ("name", "description"))
     name = top["name"]
     if not bind.NAME.fullmatch(name):
         raise DefineError(f"name `{name}` must be kebab case, such as decision-record")
@@ -433,6 +435,11 @@ def parse_answers(data: object, manifest: Manifest, reserve: bool = True, hosted
             hooks.append(Hook(h["from"], h["to"], hook, *(_line(h.get(k, ""), f"hooks[{i}].{k}") if k in h else "" for k in ("does", "skill", "message"))))
         except ValueError as e:
             raise DefineError(str(e)) from None
+    if "sets-off" in top:
+        if top["sets-off"] != "nothing":
+            raise DefineError('sets-off takes "nothing" alone; what does follow goes in `hooks`, in a `depends-on` link of the kind written from this one, or in the logic file')
+        if any(h.hook is not HookKind.GUARD for h in hooks):
+            raise DefineError('sets-off is "nothing", and `hooks` says what a move sets off; keep one')
     scoped = []
     for i, row in enumerate(top.get("scoped", [])):
         r = _take(row, f"scoped[{i}]", {"operation": str, "runs": str, "why": str}, ("operation", "runs", "why"))
@@ -1193,6 +1200,16 @@ def define(root: Path, data: object, manifest_path: Path | None = None, now: str
     return steps + [reindex(root, manifest.path)[0]]
 
 
+def unsaid(names: list[str]) -> str:
+    """The question `main` ends with about new kinds that nobody said this of."""
+    each = " or ".join(f"a `{n}`" for n in names)
+    return f"""What should a change to {each} set off? Nobody said. Ask, put the answer where it goes, and run this again:
+  - files written from it must be read again: a link field named `{behind.DEPENDS_ON}`, in the answers of their kind
+  - a move runs a skill, or somebody is told: an `action` or `notify` row in `hooks`
+  - an edit runs a skill: a `document-updated` row under `## Subscriptions` in its logic file, when `type == {names[0]}`
+  - nothing: `"sets-off": "nothing"`"""
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="define", description="Write a kind and its operations into a host from the define interview's answers.")
     parser.add_argument("answers", type=Path, nargs="+", help="the interview's answers, a JSON file; several define their kinds in turn")
@@ -1224,6 +1241,7 @@ def main(argv: list[str] | None = None) -> int:
     except DefineError as e:
         print(f"define: {e}. Nothing was written.", file=sys.stderr)
         return 2
+    had, new = host.kinds, []
     for n, file in enumerate(args.answers):
         where = f"{file}: " if len(args.answers) > 1 else ""
         written = "Nothing was written." if n == 0 else "Nothing of it was written; the kinds above were."
@@ -1243,8 +1261,9 @@ def main(argv: list[str] | None = None) -> int:
         if any(s.action is Action.CONFLICT for s in steps):
             print(f"define: {name} not written: a file above is not define's to replace." + (" The kinds above it were." if n else ""))
             return 1
-        changed = sum(s.action is Action.WRITE for s in steps)
-        print(f"define: {name}: {changed} file{'s' if changed != 1 else ''} written, {sum(s.action is Action.SAME for s in steps)} unchanged.")
+        new += [name] if name not in had and "sets-off" not in data else []
+        wrote = sum(s.action is Action.WRITE for s in steps)
+        print(f"define: {name}: {wrote} file{'s' if wrote != 1 else ''} written, {sum(s.action is Action.SAME for s in steps)} unchanged.")
     step, report = reindex(args.root, manifest)
     if step.action is Action.WRITE:
         print(f"  write {step.path}")
@@ -1253,6 +1272,8 @@ def main(argv: list[str] | None = None) -> int:
     found = len(report.violations)
     notes = len(report.notes)
     print(f"check: {found or 'no'} violation{'s' if found != 1 else ''}" + (f", {notes} note{'s' if notes != 1 else ''}" if notes else "") + ".")
+    if quiet := [n for n in new if not changed.sets_off(report.kinds, n)]:
+        print(unsaid(quiet))
     if not (args.root / CHECKER).is_file():
         print(f"note: the operations run `{CHECK}`, which this host lacks until Substrate is materialized into it.")
     return 0

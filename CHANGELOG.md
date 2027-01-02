@@ -2,6 +2,12 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:setup` in a repository that uses Substrate to bring its files up to date.
 
+## 0.22.0
+
+### New
+
+- **A new type starts out connected.** When you make one with `/substrate:define`, you are asked what a change to one of its files should set off: another file to read again, a skill to run, somebody to tell, or nothing. From then on, `python3 .substrate/substrate changed` says so when such a file changes. "Nothing" is kept as your answer. You are not asked about types you already have.
+
 ## 0.21.0
 
 ### New
