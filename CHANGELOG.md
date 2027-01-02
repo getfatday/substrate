@@ -2,6 +2,17 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:setup` in a repository that uses Substrate to bring its files up to date.
 
+## 0.25.0
+
+### New
+
+- **A type can have its things in another system.** Put a row such as `| jira:issue | jira-issue |` into `## Collections` in `.substrate/manifest.md`, where a folder would stand. Each issue is then a thing of your type `jira-issue`, with its states, links and hooks. A file that links to an issue, by its key or its link, is checked as if it linked to a file. `python3 .substrate/substrate parts SHOP-4` shows the issue and what links to it.
+- **You hear what changed there, and what that sets off.** `python3 .substrate/substrate hear` lists the issues, compares them with the last time, and prints each change with its next step, from the same hooks and subscriptions as for a file. It works for a system that cannot say what changed.
+- **You can try an event before it happens.** Write `{"source": "jira", "type": "edited", "subject": "SHOP-4", "data": {"state": "Done"}}` into a file and run `python3 .substrate/substrate hear --event FILE`. It prints what that would set off. It asks nobody and writes nothing down. For a real event, add `--live`, and the system itself is asked about that issue.
+- **An issue that breaks your type never stops a commit.** `hear`, `changed` and `parts jira-issue` show which ones do and why, and `check` prints one line with the count.
+- **There is an example for Jira.** An update puts `.substrate/adapters/jira.md` into your repository, with a type to copy. It was tried on made-up answers in the form Jira Cloud documents. Nobody has asked a real Jira with it, so run `python3 .substrate/substrate try jira --live` first.
+- **`check` says what it could not check.** When a file names an issue that nobody has asked about yet, it prints one line that names the issue and the command that asks. It fails nothing.
+
 ## 0.24.1
 
 ### Fixed

@@ -67,6 +67,8 @@ class Event:
 def one_line(text: str, most: int = 400) -> str:
     """A system's own words on one line that upsets no terminal and no table. They are another's, so they are shown and never followed.
     A line that went through here once comes out as it was."""
+    if len(text) <= most and text.isprintable() and "|" not in text and "  " not in text and text == text.strip():
+        return text
     line = " ".join(text.split())
     return re.sub(r"(?<!\\)\|", r"\\|", "".join(c if c.isprintable() else "?" for c in (line if len(line) <= most else line[:most] + " ...")))
 

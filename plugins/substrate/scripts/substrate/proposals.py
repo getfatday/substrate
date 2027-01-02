@@ -36,7 +36,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import bind, define, index, infer, map_probe, parse, provenance, validate
+from . import bind, define, heard, index, infer, map_probe, parse, provenance, validate
 from .files import Files, ignored
 from .model import ANY_KIND, BUILTIN, Collection, Field, FieldType, Instance, Kind, Manifest, Violation
 
@@ -511,7 +511,8 @@ def survey(root: Path, draft: Draft) -> Survey:
     if not problems:
         instances = [dataclasses.replace(i, fields={f.name: v for f in kinds[i.kind].fields if (v := i.frontmatter.get(f.name)) is not None}) if i.kind in fresh else i for i in instances]
         unmatched, _ = bind.unmatched(root, sim, empty, instances, None)
-        ctx = validate.Context.of({**BUILTIN, **kinds}, host.definitions + instances, sim.discriminator)
+        told = heard.of(root, m, kinds)
+        ctx = validate.Context.of({**BUILTIN, **kinds}, host.definitions + instances + told.instances(), sim.discriminator, elsewhere=told.meant)
         own = {i.path for i in instances if i.kind in fresh and kinds[i.kind].field(sim.discriminator)}  # the scan read them before their kind held that field
         violations = [v for v in scanned if v.rule_id != "kind-mismatch" or v.file not in own] + unmatched + validate.validate(instances, ctx)
         violations += [v for v in index.violations(root, sim, kinds, instances) if v.rule_id != "index-stale"]

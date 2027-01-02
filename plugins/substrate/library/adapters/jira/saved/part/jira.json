@@ -1,0 +1,10 @@
+[
+ [200, {
+  "issues": [
+   {"id": "10001", "self": "https://shop.atlassian.net/rest/api/3/issue/10001", "key": "SHOP-1", "fields": {"summary": "Put a price on each shelf", "status": {"name": "Done", "statusCategory": {"key": "done"}}, "issuetype": {"name": "Story"}, "priority": {"name": "Medium"}, "assignee": null, "labels": [], "duedate": null, "issuelinks": [], "updated": "2027-01-02T10:00:00.000+0100"}},
+   {"id": "10002", "self": "https://shop.atlassian.net/rest/api/3/issue/10002", "key": "SHOP-2", "fields": {"summary": "Show the price at the till", "status": {"name": "In Progress", "statusCategory": {"key": "indeterminate"}}, "issuetype": {"name": "Task"}, "priority": {"name": "Medium"}, "assignee": {"displayName": "Ada"}, "labels": ["till"], "duedate": null, "parent": {"key": "SHOP-1"}, "issuelinks": [{"type": {"name": "Blocks", "inward": "is blocked by", "outward": "blocks"}, "inwardIssue": {"key": "SHOP-3"}}], "updated": "2027-01-02T09:00:00.000+0000"}}
+  ],
+  "isLast": false, "nextPageToken": "1"
+ }],
+ [503, {"errorMessages": ["The service is busy."], "errors": {}}]
+]

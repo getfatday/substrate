@@ -8,10 +8,14 @@ import urllib.parse
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import harness, parse, steps, systems
 from .adapter import Answer, Item, Said
 from .model import ANY_KIND, BUILTIN, RESERVED, Field, FieldType, Format, Instance, Kind, Link, Note, Role, Rule, Source, Violation, reference
+
+if TYPE_CHECKING:
+    from .heard import Outside  # heard reads this module
 
 
 def key(ident: str) -> str:
@@ -88,9 +92,10 @@ class Context:
     targets: frozenset[str] = frozenset()  # the paths of the adapters the manifest renders for
     paths: dict[str, Instance] = field(default_factory=dict)  # path_key(instance path) -> instance, for wikilinks
     numbers: dict[str, list[Instance]] = field(default_factory=dict)  # number(instance id) -> the instances that carry it
+    elsewhere: Callable[[str, str], Outside | None] | None = None  # for a type and a link to one: the thing in another system (heard.Heard.meant)
 
     @classmethod
-    def of(cls, kinds: dict[str, Kind], instances: Iterable[Instance], discriminator: str, before: Mapping[str, Answer[Item]] | None = None, since: str = "HEAD", targets: Iterable[str] = ()) -> Context:
+    def of(cls, kinds: dict[str, Kind], instances: Iterable[Instance], discriminator: str, before: Mapping[str, Answer[Item]] | None = None, since: str = "HEAD", targets: Iterable[str] = (), elsewhere: Callable[[str, str], Outside | None] | None = None) -> Context:
         index: dict[str, dict[str, Instance]] = {}
         paths: dict[str, Instance] = {}
         numbers: dict[str, list[Instance]] = {}
@@ -99,7 +104,7 @@ class Context:
             paths.setdefault(path_key(inst.path), inst)
             if (n := number(inst.id)) is not None:
                 numbers.setdefault(n, []).append(inst)
-        return cls(kinds, index, discriminator, before or {}, since, frozenset(targets), paths, numbers)
+        return cls(kinds, index, discriminator, before or {}, since, frozenset(targets), paths, numbers, elsewhere)
 
     def was(self, path: str) -> Answer[Item]:
         """What a file said before the change. Not known when git holds no commit, or nobody asked."""
@@ -130,10 +135,12 @@ class Context:
             kind = self.kinds.get(kind_name)
             if k in by_key and (kind is None or kind.is_a(target)):
                 return by_key[k]
-        if target == ANY_KIND or not k.isdecimal():
-            return None
-        found = [i for i in self.numbers.get(k.lstrip("0") or "0", ()) if (kind := self.kinds.get(i.kind)) is None or kind.is_a(target)]
-        return found[0] if len(found) == 1 else None
+        if target != ANY_KIND and k.isdecimal():
+            found = [i for i in self.numbers.get(k.lstrip("0") or "0", ()) if (kind := self.kinds.get(i.kind)) is None or kind.is_a(target)]
+            return found[0] if len(found) == 1 else None
+        it = self.elsewhere(target, ident) if self.elsewhere and "://" in ident else None
+        inst = self.paths.get(path_key(it.path)) if it else None
+        return inst if inst and self.kinds[inst.kind].is_a(target) else None
 
 
 def _is_date(v: str) -> bool:
@@ -499,10 +506,15 @@ def _link_values(inst: Instance, kind: Kind) -> Iterator[tuple[Field, str]]:
 
 
 def link_unresolved(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
+    """A link to a thing in another system fails only for what that system said, and not for what nobody has asked about."""
     for f, v in _link_values(inst, kind):
         if ctx.resolve(f.target, v, inst.path) is None:
-            other = ctx.at(path) if (path := link_path(v, inst.path)) is not None else None
-            if other is not None:
+            it = ctx.elsewhere(f.target, v) if ctx.elsewhere else None
+            other = ctx.at(path) if (path := link_path(v, inst.path)) is not None else ctx.paths.get(path_key(it.path)) if it else None
+            if it and (it.told.gone or not it.told.at):
+                if it.told.gone and "://" not in v:  # `link-gone` tells of a link that is written out
+                    yield Violation(inst.path, "link-unresolved", f"`{f.name}` names `{v}`, which is {it.says()}", f"name a {f.target} that is there in `{f.name}`, or run `python3 .substrate/substrate hear` if it is there now")
+            elif other is not None:
                 yield Violation(inst.path, "link-unresolved", f"`{f.name}` names `{v}`, which is a {other.kind}, not a {f.target}", f"link a {f.target} in `{f.name}`, or widen the field's target")
             elif f.target == ANY_KIND:
                 yield Violation(inst.path, "link-unresolved", f"`{f.name}` names `{v}`, which is no file a kind binds", f"name an existing file in `{f.name}`")
@@ -660,7 +672,7 @@ def name_unmatched(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violati
     """
     if inst.path not in ctx.targets:
         return
-    files = {i.path: harness.mapped_text(i.file.read_text(encoding="utf-8")) for name, by_key in ctx.index.items() if name not in (harness.KIND, "kind") for i in by_key.values()}
+    files = {i.path: harness.mapped_text(i.file.read_text(encoding="utf-8")) for name, by_key in ctx.index.items() if name not in (harness.KIND, "kind") for i in by_key.values() if not i.system}
     root = _library_root(ctx)
     for row in harness.Harness.of(inst.id, inst.fields).names:
         if row.file and row.file not in files and root is not None and (root / row.file).is_file():

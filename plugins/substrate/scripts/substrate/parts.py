@@ -33,6 +33,7 @@ from pathlib import Path, PurePosixPath
 
 from . import dictionary, graph, kindskill, provenance, steps, validate
 from .bind import beside, display
+from .heard import HEAR
 from .model import WRITER, Instance, Kind, Manifest, reference
 
 WRITTEN = re.compile(r"\A" + re.escape(WRITER).replace(r"\{\}", "([^`]+)"))
@@ -48,6 +49,7 @@ class Part:
     globs: tuple[str, ...]
     files: tuple[str, ...]
     texts: tuple[str, ...]  # those of its files that an agent follows and that someone wrote here
+    bound: tuple[str, ...] = ()  # the rows that bind it to another system, in place of a folder
 
 
 def parts(root: Path, manifest: Manifest, kinds: Mapping[str, Kind], instances: Iterable[Instance]) -> list[Part]:
@@ -64,7 +66,7 @@ def parts(root: Path, manifest: Manifest, kinds: Mapping[str, Kind], instances: 
             named.insert(0, m[1])
         steps = dict.fromkeys(found for n in named if (found := validate.find(root, n.removeprefix(validate.LIBRARY_COPY + "/"))) and found.endswith(".md"))
         out.append(Part(kind, skill if kind.triggers and (root / skill).is_file() else None, tuple(steps),
-                        kindskill.files(manifest, name), tuple(files), tuple(f for f in files if not provenance.ours(root / f)) if kind.is_text else ()))
+                        kindskill.files(manifest, name), tuple(files), tuple(f for f in files if not provenance.ours(root / f)) if kind.is_text else (), tuple(str(b) for b in manifest.bound if b.kind == name)))
     return out
 
 
@@ -151,20 +153,34 @@ def record(book: Book, chosen: Iterable[Text], today: str, tested: str = "", sam
         book.tests[t.path] = row | {"words": t.words} | ({"rules": version} if t.rules else {})
 
 
-def lines(found: Iterable[Part], held: Mapping[str, Text], book: Book) -> list[str]:
+def lines(found: Iterable[Part], held: Mapping[str, Text], book: Book, report) -> list[str]:
     """What `parts` prints: the map, then what it adds up to."""
     out, counted, late, never = [], 0, 0, 0
     for p in found:
         out.append(p.kind.name + (f": say {', '.join(f'`{w}`' for w in p.kind.triggers)}" if p.kind.triggers else ""))
         out += [f"  skill: {p.skill}"] if p.skill else []
         out += [f"  steps from: {s}" for s in p.steps]
-        out.append(f"  files: {len(p.files) or 'none'}" + (f" in {', '.join(p.globs)}" if p.globs else "") + (f". {len(p.texts)} written here, the rest by Substrate" if p.kind.is_text and len(p.texts) < len(p.files) else ""))
+        if p.files or p.globs or not p.bound:
+            out.append(f"  files: {len(p.files) or 'none'}" + (f" in {', '.join(p.globs)}" if p.globs else "") + (f". {len(p.texts)} written here, the rest by Substrate" if p.kind.is_text and len(p.texts) < len(p.files) else ""))
+        out += [f"  {line}" for line in report.heard.holds(p.kind.name)]
         for f in p.texts:
             why, counted = behind(held[f], book), counted + 1
             never += why is None
             late += bool(why)
             out += [f"  behind: {f}", *(f"    {w}" for w in why)] if why else []
     return [*out, f"{counted} texts for agents. {counted - late - never} tested as they stand, {late} behind, {never} with no test on record."]
+
+
+MOST = 20  # the things that do not fit their type which one answer shows
+
+
+def _unfit(report, t: graph.Thing) -> list[str]:
+    """How a thing in another system breaks its type, or how each thing of a type does."""
+    if t.type != "kind":
+        wrong = [f"    {v.message}" for v in report.unfit.get(t.path, ())]
+        return [f"  does not fit `{t.type}`. Mend it in its system, or change the type:", *wrong] if wrong else []
+    wrong = [f"    {i.path}: {v.message}" for i in report.outside if i.kind == t.name for v in report.unfit.get(i.path, ())]
+    return ["  do not fit it. Mend each in its system, or change the type:", *wrong[:MOST], *([f"    and {len(wrong) - MOST} more"] if len(wrong) > MOST else [])] if wrong else []
 
 
 def _steps(report, path: str) -> list[str]:
@@ -216,10 +232,10 @@ def main(argv: list[str]) -> int:
         book.tests = {p: row for p, row in book.tests.items() if p in held}
         book.save()
     if args.tested or args.same:
-        print("\n".join(lines([p for p in found if set(paths) & set(p.files)], held, book)))
+        print("\n".join(lines([p for p in found if set(paths) & set(p.files)], held, book, report)))
         return 0
     if not (args.json or args.paths):
-        print("\n".join(lines(found, held, book)))
+        print("\n".join(lines(found, held, book, report)))
         return 0
     whole = graph.of(root, report)
     if args.json:
@@ -228,11 +244,12 @@ def main(argv: list[str]) -> int:
     for name, path in zip(args.paths, paths):
         things = whole.find(path) or whole.find(name)
         if not things:
-            print(f"substrate parts: nothing here is named {name}", file=sys.stderr)
+            silent = [str(b) for b in report.manifest.bound if not any(i.kind == b.kind for i in report.outside)]
+            print(f"substrate parts: nothing here is named {name}" + (f". Nobody has asked for {', '.join(f'`{b}`' for b in silent)} here: run `{HEAR}`" if silent else ""), file=sys.stderr)
             return 2
         for t in things:
             kind = next((p for p in found if t.type == "kind" and p.kind.name == t.name), None)
-            print("\n".join(graph.lines(whole, t) + (lines([kind], held, book)[1:-1] if kind else []) + _steps(report, t.path)))
+            print("\n".join(graph.lines(whole, t) + (lines([kind], held, book, report)[1:-1] if kind else []) + _unfit(report, t) + _steps(report, t.path)))
             if t.path in held:
                 why = behind(held[t.path], book)
                 print("\n".join(["  no test on record"] if why is None else ["  try it again:", *(f"    {w}" for w in why)] if why else ["  tested as it stands"]))

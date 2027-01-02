@@ -30,6 +30,7 @@ from .model import (
     CONDITION,
     EVENTS,
     Binding,
+    Bound,
     Caps,
     Child,
     Collection,
@@ -90,6 +91,7 @@ LOGIC = "logic.md"  # a kind's logic file, in the folder named like the kind, be
 # A logic file's headings: one item each.
 LOGIC_HEADING = re.compile(r"(Operation|Before|After): *([a-z][a-z0-9]*(?:-[a-z0-9]+)*)")
 FLAGS = {"yes": True, "no": False, "": False}
+ELSEWHERE = re.compile(r"([\w-]+):([^:/*?.]+)")  # a row's `jira:issue`, where a glob would stand. No file a kind can read has such a path
 NAME = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")  # a skill's name, as Claude Code lists it
 # What a kind can declare that a rule must check: (rule, the names it applies to, the claim,
 # the way to drop it). A kind that declares one without listing the rule would pass every
@@ -252,7 +254,14 @@ def load_manifest(path: Path, root: Path, text: str | None = None, pending: Cont
     for row in f["collections"]:
         if row.get("typed", "") not in FLAGS:
             return bad(f"collection `{row['glob']}`: `typed` is `{row['typed']}`, and it takes yes, no or nothing")
-    collections = tuple(Collection(row["glob"], row["kind"], row.get("path", ""), FLAGS[row.get("typed", "")]) for row in f["collections"])
+    bound = tuple(Bound(*m.groups(), row["kind"]) for row in f["collections"] if (m := ELSEWHERE.fullmatch(row["glob"])))
+    twice = next((b for n, b in enumerate(bound) if str(b) in map(str, bound[:n])), None)
+    if twice:
+        return bad(f"`{twice}` has two rows, and a thing in another system is of one type")
+    placing = next((row for row in f["collections"] if ELSEWHERE.fullmatch(row["glob"]) and (row.get("path") or row.get("typed"))), None)
+    if placing:
+        return bad(f"collection `{placing['glob']}` is in another system, where nothing is written, so it takes no `path` and no `typed`")
+    collections = tuple(Collection(row["glob"], row["kind"], row.get("path", ""), FLAGS[row.get("typed", "")]) for row in f["collections"] if not ELSEWHERE.fullmatch(row["glob"]))
     for glob in [c.glob for c in collections] + list(f.get("ignore", [])):
         try:
             glob_regex(glob)
@@ -261,9 +270,9 @@ def load_manifest(path: Path, root: Path, text: str | None = None, pending: Cont
     for c in collections:
         if c.path and not placed_by(c.glob, c.path):
             return bad(f"collection `{c.glob}`: its path `{c.path}` places files its glob does not bind")
-    for c in collections:
-        if c.kind not in kinds and c.kind != KIND.name:
-            return bad(f"collection `{c.glob}` names `{c.kind}`, which the Kinds table does not register")
+    for where, kind in [*((c.glob, c.kind) for c in collections), *((b, b.kind) for b in bound)]:
+        if kind not in kinds and kind != KIND.name:
+            return bad(f"collection `{where}` names `{kind}`, which the Kinds table does not register")
     targets = tuple((path.parent / t).resolve() for t in f.get("targets", []))
     if targets and harness.KIND not in kinds:
         return bad(f"`targets` names adapters, but the Kinds table does not register `{harness.KIND}`")
@@ -274,7 +283,7 @@ def load_manifest(path: Path, root: Path, text: str | None = None, pending: Cont
         caps = Caps(**{attr: f[key] for key, attr in CAPS.items() if key in f})
     except ValueError as e:
         return bad(str(e))
-    return Manifest(path, f["discriminator"], collections, tuple(f.get("ignore", [])), kinds, f.get("budget"), targets, host, caps, one_offs), []
+    return Manifest(path, f["discriminator"], collections, tuple(f.get("ignore", [])), kinds, f.get("budget"), targets, host, caps, one_offs, bound), []
 
 
 def load_targets(manifest: Manifest, root: Path, kinds: dict[str, Kind], instances: list[Instance]) -> tuple[list[Instance], list[Violation]]:

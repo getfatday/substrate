@@ -1,8 +1,9 @@
 """The things of a repository and the links between them, worked out from its files each time it is asked.
 
 Thing and link mean what `dictionary.WORDS` says. The things read here are those with a file: each file of a type, each
-type, and each text of the workflow library a repository holds. What a file links to in a system the manifest names an
-adapter for is one too, as that system last told of it (heard.py), and its path is the link. A link's `field` says how one points at another: a field
+type, and each text of the workflow library a repository holds. So are the things of a type that is bound to another
+system, and whatever else a file links to in a system the manifest names an adapter for. Each is as that system last told
+of it (heard.py), and its path is the link. A link's `field` says how one points at another: a field
 of its type (`supersedes`), what its type declares (`extends`, `links to`, `runs`), or `names` for a mention in its
 text. A mention is a file link, a path, a name in code or in bold, a `/command`, or a playbook's title inside a
 sentence. Fenced code is an example and is not read.
@@ -23,7 +24,7 @@ from pathlib import Path, PurePosixPath
 
 from . import index, parse, validate
 from .bind import display
-from .heard import Heard
+from .heard import Heard, Outside
 from .model import BUILTIN, Instance, Kind, Link, Manifest, reference
 
 NAMES = "names"
@@ -162,10 +163,17 @@ def still_named(root: Path, graph: Graph, gone: Thing) -> list[str]:
     if graph.find(gone.name):
         return []
     names = {validate.key(n): [gone] for n in gone.called}
-    return [t.path for t in graph.things.values() if t.path.endswith(".md") and t.type != "adapter" and any(at == gone.path for at, _ in _mentions(root, t, names, {}, _titles([gone])))]
+    return [t.path for t in graph.things.values() if t.path.endswith(".md") and not t.heard and t.type != "adapter" and any(at == gone.path for at, _ in _mentions(root, t, names, {}, _titles([gone])))]
+
+
+def _there(it: Outside) -> Thing:
+    """A thing in another system. Its state is one of its type's, or the one its system has for it, and its words are shown as another's."""
+    t = it.told
+    return Thing(it.path, it.id, it.kind or t.type or "link", f'"{t.title}"' if t.title else "", "not there" if t.gone else t.state or "not checked" * (not t.at), it.says())
 
 
 def build(root: Path, manifest: Manifest, kinds: Mapping[str, Kind], instances: Iterable[Instance], ctx: validate.Context, heard: Heard | None = None) -> Graph:
+    """`instances` are the files. The things of a type in another system come from `heard`."""
     instances = list(instances)
     things: dict[str, Thing] = {}
     for t in _things(root, manifest, kinds, instances):
@@ -176,7 +184,8 @@ def build(root: Path, manifest: Manifest, kinds: Mapping[str, Kind], instances: 
             names.setdefault(validate.key(name), []).append(t)
     ends = {"/".join(path.split("/")[-2:]): path for path in reversed(things)}
     titles = _titles(things.values())
-    links = dict.fromkeys([*validate.links(instances, ctx), *_declared(root, manifest, kinds)])
+    outside = heard.instances() if heard else []
+    links = dict.fromkeys([*validate.links([*instances, *outside], ctx), *_declared(root, manifest, kinds)])
     dangling: dict[Link, None] = {}
     for t in things.values():
         if not t.path.endswith(".md") or t.type == "adapter":  # an adapter quotes the words it changes
@@ -187,16 +196,20 @@ def build(root: Path, manifest: Manifest, kinds: Mapping[str, Kind], instances: 
                     links.setdefault(Link(t.path, NAMES, target))
             elif sure and not (root / target).exists():
                 dangling.setdefault(Link(t.path, NAMES, target))
-    for path, it in heard.linked(instances) if heard else ():
-        t = it.told
-        things.setdefault(it.link, Thing(it.link, it.id, t.type or "link", f'"{t.title}"' if t.title else "", "not there" if t.gone else t.state or "not checked" * (not t.at), it.says()))
-        links.setdefault(Link(path, NAMES, it.link))
+    for it in heard.things() if heard else ():
+        if not it.told.gone:
+            things.setdefault(it.path, _there(it))
+    said = {(x.source, x.target) for x in links}
+    for path, it in heard.linked([*instances, *outside]) if heard else ():
+        things.setdefault(it.path, _there(it))
+        if (path, it.path) not in said:  # a field of its type says how already
+            links.setdefault(Link(path, NAMES, it.path))
     return Graph(things, tuple(links), tuple(dangling))
 
 
 def of(root: Path, report) -> Graph:
     """The graph of a repository `check` has read (cli.Report)."""
-    ctx = validate.Context.of({**BUILTIN, **report.kinds}, report.instances, report.manifest.discriminator)
+    ctx = validate.Context.of({**BUILTIN, **report.kinds}, report.things, report.manifest.discriminator, elsewhere=report.heard.meant)
     return build(root, report.manifest, report.kinds, report.instances, ctx, report.heard)
 
 

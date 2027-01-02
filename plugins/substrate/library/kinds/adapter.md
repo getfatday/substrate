@@ -46,7 +46,7 @@ It prints one line of JSON for each thing it found, or for each change, and then
 {"said": "all", "next": "<the bookmark to go on from>"}
 ```
 
-- A thing needs `id` and `type`. Its `version` is another one each time it changes. What else the system says goes into `extra`.
+- A thing needs `id` and `type`. Its `version` is another one each time it changes. What a type here has a field for goes into `fields`, as in `"fields": {"assignee": "Ada"}`. What else the system says goes into `extra`.
 - When one of several ids has an answer of its own, print `{"id": "T-9", "said": "not there"}` for it, or `{"id": "T-9", "said": "not known", "why": "..."}`. So one that nobody may look at hides nothing about the others.
 - A change needs `id`, `type` and `subject`, the id of the thing. Its `type` is `new`, `edited`, `gone`, or the system's own word for an edit. Its `id` holds the thing's id and version, so a change told twice is known as one. Where the system keeps no word of what is gone, end `changes` with `some`, and say so in `why`.
 - `said` is one of these. All but the first two need a reason in `why`, for a person to act on.
@@ -86,6 +86,28 @@ An adapter with `links` and `get` lets a plan wait for a thing: a step's `Depend
 | `given up` | It waits on, and the plan says that somebody has to look. A pull request closed with no merge is one |
 
 A state in which a thing is still going gets no row. Each state here is the `state` of a thing in `## Saved`, so that a try shows that the program says that word. Print the link where a person opens the thing as its `link`, since a try checks that `links` reads the id back from it.
+
+### A type whose things are in the system
+
+A row of `## Collections` may name a system and what it calls a thing, in place of a folder: `| tickets:ticket | ticket |`. Each ticket is then a thing of the type `ticket`, with the states, links, rules, hooks and subscriptions of that type. The adapter keeps its own row, and its `list` or `get` is of `ticket`.
+
+- The thing's status is the `state` the program prints, so the type's values are those words. Each other field of the type comes from `fields`, by the same name.
+- A link field whose `target` is the type takes a ticket's id or its link. A ticket names another by its id, as in `"fields": {"blocked-by": ["T-2"]}`.
+- `hear` lists the tickets and says what changed since it last did, for a system that cannot say so itself too. It asks by id about each ticket that a file links to and the list leaves out. So for a system with thousands, list what people work on.
+- `check` knows only what `hear` last heard. A file that names a ticket nobody has asked about passes, and `check` says so in one line. Run `hear` first when a file or a ticket is new.
+- A ticket that breaks its type fails no check, because whoever commits did not write it. `hear`, `changed` and `parts ticket` show it.
+
+### Events
+
+`hear --event FILE` says what an event would set off. It asks nobody and writes nothing down, so an event may be made up:
+
+```
+{"source": "tickets", "type": "edited", "subject": "T-1", "data": {"state": "closed", "before": {"state": "open"}}}
+```
+
+`source` is the adapter. `type` is `new`, `edited` or `gone`. `data` holds what the thing is now, in the names a program prints. What the event leaves out, `before` too, is as it was last heard. `hear --json` prints each change as an event in this form.
+
+For a real event, add `--live`. Then `hear` asks the system about that one thing and writes down its answer. Nothing of Substrate's waits for events. Where a system sends them, let what receives them, such as a workflow, run `hear --event - --live`. It has to keep `.substrate/heard/` from one run to the next, because a change is what differs from that.
 
 ## A harness
 

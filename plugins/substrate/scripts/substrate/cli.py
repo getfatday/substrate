@@ -12,7 +12,7 @@
 `python3 -m scripts.substrate.cli plan next|claim|land|release FILE [...]`                (steps.py)
 `python3 -m scripts.substrate.cli parts [PATH...] [--words | --tested WHERE | --same WHY]`  (parts.py)
 `python3 -m scripts.substrate.cli try NAME [--live]`                                     (try_adapter.py)
-`python3 -m scripts.substrate.cli hear [NAME]`                                           (hear.py)
+`python3 -m scripts.substrate.cli hear [NAME] [--event FILE [--live]] [--json]`          (hear.py)
 `python3 -m scripts.substrate.cli inherit --marker FILE --portfolio ROOT [...]`           (inherit.py)
 
 `check` prints one line per violation (file, rule id, message, fix hint), then one per note, a
@@ -37,8 +37,8 @@ manifest's target adapters reads it, a folder per target beside the manifest (re
 `parts --words` says what each part is, in nine words (dictionary.py).
 `try` starts an adapter's programs on their saved answers, and writes the run down. `check`
 refuses an adapter with no passing run of its present text, and starts none of its programs (systems.py).
-`hear` starts them on the systems themselves, about the things the files link to, and writes down what each said. No other
-command asks: `check`, `parts` and `plan` read that (heard.py).
+`hear` starts them on the systems themselves, about the things the files link to and those of each type a row binds to a
+system, and writes down what each said. No other command asks: `check`, `parts`, `changed` and `plan` read that (heard.py).
 `guard` reads its folder from CLAUDE_PROJECT_DIR, as Claude Code sets it for a hook, else the current
 folder.
 """
@@ -47,7 +47,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
 import sys
 import traceback
 from dataclasses import asdict, dataclass, field, replace
@@ -72,7 +71,7 @@ COMMANDS = {
     "plan": "say which steps of a plan can start, and record who holds each and where it landed",
     "parts": "show how the types, their skills, playbooks and files fit together, what each part is, and which texts to try again",
     "try": "hold an adapter to what every adapter must do, on its saved answers, and write down that it did",
-    "hear": "ask the systems the manifest names about the things the files link to, and say what changed there and what that sets off",
+    "hear": "ask the systems the manifest names what is there, or take an event, and say what changed and what that sets off",
     "changed": "show what differs from a commit, and what each difference sets off",
 }
 
@@ -86,6 +85,13 @@ class Report:
     kinds: dict[str, Kind] = field(default_factory=dict)
     notes: tuple[Note, ...] = ()
     heard: heard.Heard | None = None  # what other systems last said, which is read only when somebody looks
+    outside: tuple[Instance, ...] = ()  # the things in other systems that are of a type here
+    unfit: dict[str, tuple[Violation, ...]] = field(default_factory=dict)  # by the path of such a thing, how it breaks its type. No file here is at fault, so it fails nothing
+
+    @property
+    def things(self) -> tuple[Instance, ...]:
+        """Every thing of a type, wherever it is."""
+        return (*self.instances, *self.outside)
 
     def lines(self) -> list[str]:
         """What `check` prints: a line per violation, then a line per note."""
@@ -96,14 +102,14 @@ class NoPath(Exception):
     """A path given to `check` does not exist, so nothing under it was checked."""
 
 
-def check(root: Path, manifest_path: Path, paths: tuple[Path, ...] = (), base: str | None = None) -> Report:
+def check(root: Path, manifest_path: Path, paths: tuple[Path, ...] = (), base: str | None = None, told: heard.Heard | None = None) -> Report:
     """Check every instance under the root, and report the ones under `paths` (all when empty).
 
     Definition violations (manifest, kinds, collections) and host violations (index, budget)
     are always reported, and so are notes. Status changes, and whether a kind with an empty
     collection is new, are measured from git revision `base`, or from HEAD when git has one.
     Raises NoPath when one of `paths` does not exist, and GitError when git cannot read a `base`
-    given here.
+    given here. `told`, when given, is what other systems said, in place of what was written down.
     """
     root = root.resolve()
     missing = next((p for p in paths if not p.exists()), None)
@@ -124,7 +130,9 @@ def check(root: Path, manifest_path: Path, paths: tuple[Path, ...] = (), base: s
     named, unfound = validate.references(root, definitions)
     notes = [*notes, *warnings(root, manifest, kinds), *unfound]
     before = then.get(*(i.path for i in instances if kinds.get(i.kind) and kinds[i.kind].lifecycle))
-    ctx = validate.Context.of({**BUILTIN, **kinds}, definitions + instances + targets, manifest.discriminator, before, then.rev, [t.path for t in targets])
+    told = told or heard.of(root, manifest, kinds)
+    outside = told.instances()
+    ctx = validate.Context.of({**BUILTIN, **kinds}, definitions + instances + targets + outside, manifest.discriminator, before, then.rev, [t.path for t in targets], told.meant)
     wanted = [p.resolve() for p in paths] or [root]
 
     def under(file: str) -> bool:
@@ -138,9 +146,13 @@ def check(root: Path, manifest_path: Path, paths: tuple[Path, ...] = (), base: s
     violations = found + unread + reported + unmatched + named + validate.validate(picked + targets, ctx) + index.violations(root, manifest, kinds, instances) + kindskill.violations(root, manifest, kinds) + kindskill.untyped(root, manifest, kinds, instances) + routes.violations(root, manifest, kinds, instances) + rendered.violations(root, manifest, kinds, instances)
     if reached := systems.typed(kinds, instances):
         violations += _untried(root, manifest, reached, {v.file for v in violations})
-    told = heard.of(root, manifest, kinds)
-    violations += [v for v in told.violations(instances) if under(v.file)]
-    return Report(tuple(sorted(violations)), tuple(instances), tuple(validate.links(instances, ctx)), manifest, kinds, tuple(sorted(notes)), told)
+    violations += [v for v in told.violations(instances) if under(v.file)] + list(told.wrong(bind.display(manifest.path, root)))
+    unfit: dict[str, tuple[Violation, ...]] = {}
+    for v in validate.validate(outside, ctx):
+        unfit[v.file] = (*unfit.get(v.file, ()), v)
+    notes += told.unfit(bind.display(manifest.path, root), outside, unfit)
+    notes += told.unasked(bind.display(manifest.path, root), picked)
+    return Report(tuple(sorted(violations)), tuple(instances), tuple(validate.links([*instances, *outside], ctx)), manifest, kinds, tuple(sorted(notes)), told, tuple(outside), unfit)
 
 
 def _untried(root: Path, manifest: Manifest, reached: list[systems.System], failing: set[str]) -> list[Violation]:
@@ -187,7 +199,8 @@ def check_as(root: Path, manifest_path: Path, name: str, paths: tuple[Path, ...]
         checked += [inst] if inst else []
     others = [i for i in instances if i.file.resolve() not in files]
     before = Git(root).get(*(i.path for i in checked if kind.lifecycle and i.file.resolve().is_relative_to(root)))
-    ctx = validate.Context.of({**BUILTIN, **kinds}, definitions + others + targets + checked, manifest.discriminator, before, targets=[t.path for t in targets])
+    told = heard.of(root, manifest, kinds)
+    ctx = validate.Context.of({**BUILTIN, **kinds}, definitions + others + targets + checked + told.instances(), manifest.discriminator, before, targets=[t.path for t in targets], elsewhere=told.meant)
     return Report(tuple(sorted(violations + validate.validate(checked, ctx))), tuple(checked), (), manifest, kinds)
 
 
@@ -400,8 +413,7 @@ def staged(args: argparse.Namespace, manifest: Path) -> Report | None:
         inside = tree / manifest.resolve().relative_to(root)
         if not inside.is_file():
             return None
-        if (said := bind.beside(manifest, "heard")).is_dir():  # git ignores it, so the index does not hold it
-            shutil.copytree(said, bind.beside(inside, "heard"), dirs_exist_ok=True)
+        heard.carry(manifest, inside)
         return _linked(tree, inside, check(tree, inside, tuple(tree / p.resolve().relative_to(root) for p in args.paths), args.base), args)
 
 

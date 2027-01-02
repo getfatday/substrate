@@ -585,6 +585,18 @@ CAPS = {"max-fanout": "fanout", "max-depth": "depth", "max-stubs": "stubs"}  # m
 
 
 @dataclass(frozen=True)
+class Bound:
+    """A type whose things are in another system, in place of a folder: the row `| jira:issue | jira-issue |` of Collections."""
+
+    system: str  # the adapter's name
+    of: str  # what that adapter calls a thing of this sort
+    kind: str
+
+    def __str__(self) -> str:
+        return f"{self.system}:{self.of}"
+
+
+@dataclass(frozen=True)
 class Manifest:
     path: Path
     discriminator: str
@@ -596,6 +608,7 @@ class Manifest:
     name: str = ""  # the host's name; its router skill takes it, such as /vault (materialize.py). Empty: workflow
     caps: Caps = Caps()
     one_offs: dict[str, str] | None = None  # each skill that opens by itself and comes from no type, with why; None when the host keeps no such list
+    bound: tuple[Bound, ...] = ()  # the rows of Collections that name a system in place of a folder
 
 
 @dataclass(frozen=True)
@@ -625,10 +638,14 @@ class Instance:
     rows: tuple[Record, ...] = ()  # a tsv file's records, its header and any repeat of it left out
     lines: int = 0  # the body's lines, fenced code included, from its first non-blank line to its last
     loose: tuple[tuple[int, str], ...] = ()  # frontmatter values read as text that YAML reads otherwise (parse.Document.loose)
+    system: str = ""  # of a thing in another system, the adapter that told of it (heard.py). Its `path` is its link, and no file is there to open
+    told_id: str = ""  # and what that system calls it
 
     @property
     def id(self) -> str:
-        """What a link names: the `name` field when set, else the file's stem."""
+        """What a link names: the `name` field when set, else the file's stem. In another system, what that calls it."""
+        if self.system:
+            return self.told_id
         name = self.fields.get("name")
         return name if isinstance(name, str) and name else self.file.stem
 

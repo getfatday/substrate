@@ -89,9 +89,11 @@ def entries(root: Path, report) -> list[Entry]:
 
 
 def lines(root: Path, report, names: list[str]) -> list[str]:
-    """What `parts --words` prints: all of it, or the words and parts with these names. Raises KeyError for a name nothing has."""
+    """What `parts --words` prints: all of it, or the words and parts with these names. Raises KeyError for a name nothing has.
+    The things of a type in another system may be thousands, so they show by name alone."""
     words, found = {word: f"{word}: {_sentence(means)}" for word, means in WORDS.items()}, entries(root, report)
-    out = [] if names else [*words.values(), *(e.line() for e in found)]
+    away = {i.path for i in report.outside}
+    out = [] if names else [*words.values(), *(e.line() for e in found if e.path not in away)]
     for name in names:
         key = validate.key(name)
         mine = [line for word, line in words.items() if validate.key(word) == key]

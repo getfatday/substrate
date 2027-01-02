@@ -10,21 +10,27 @@ links already say: a hook on that move, a subscription to it, a file written or 
 proof, a text whose test no longer counts, a link that now leads nowhere. `check --staged` and `check --base` print the
 same lines as notes. It looks at nothing else, so an old gap never shows up under a new change.
 
+A thing of a type in another system has no commit. It differs from one when `hear` heard a change in it after that commit
+was made, and it goes to the same hooks and subscriptions as a file.
+
 It reads and prints. It runs nothing, and it exits 0 whatever it finds, except that a broken link exits 1.
 """
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import sys
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Collection, Container, Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
-from . import behind, bind, dispatch, githooks, graph, index, kindskill, parse, parts, provenance, validate
+from . import behind, bind, dispatch, git, githooks, graph, heard, index, kindskill, parse, parts, provenance, validate
 from .adapter import NoAnswer
 from .files import Files
 from .git import Git
+from .heard import Outside
 from .model import BUILTIN, TEXT_KINDS, HookKind, Kind, Manifest, Note, Violation, linked_from
 
 HEARD = ("document-created", "document-updated", "lifecycle-changed")  # the events a difference between two commits can be
@@ -48,14 +54,21 @@ class Next:
     broken: bool = False
 
 
-def told(found: Iterable[Change], after: Iterable[Next]) -> list[str]:
-    """A line for each change, with what it sets off under it, and the count."""
+MOST = 20  # the changes in other systems, of those that set nothing off, which one answer shows
+
+
+def told(found: Iterable[Change], after: Iterable[Next], outside: Container[str] = ()) -> list[str]:
+    """A line for each change, with what it sets off under it, and the count. Another system may have changed in a thousand
+    places. So of the changes `outside`, by path, those that set nothing off are shown up to MOST, and then counted."""
     found, after = list(found), list(after)
-    lines = []
+    acts, last, lines, idle = {n.path for n in after}, {c.path: c for c in found}, [], 0
     for c in found:
+        if c.path in outside and c.path not in acts and (idle := idle + 1) > MOST:
+            continue
         lines.append(f"{c.path}: {c.type}, {c.move}" + (f", from {c.was}" if c.was else ""))
-        lines += [f"  {n.why}. Next: {n.do}." for n in after if n.path == c.path]
-    return [*lines, f"{len(found)} changed, {len(after)} to follow up."]
+        lines += [f"  {n.why}. Next: {n.do}." for n in after if n.path == c.path and c is last[c.path]]
+    more = [f"And {idle - MOST} more, which set nothing off."] if idle > MOST else []
+    return [*lines, *more, f"{len(found)} changed, {len(after)} to follow up."]
 
 
 @dataclass(frozen=True)
@@ -65,14 +78,17 @@ class State:
     root: Path
     manifest: Path
     report: object  # cli.Report
-    graph: graph.Graph
+
+    @functools.cached_property
+    def graph(self) -> graph.Graph:
+        return graph.of(self.root, self.report)
 
 
 def read(root: Path, manifest: Path) -> State | None:
     from . import cli  # cli runs this module, so it is read only here
 
     report = cli.check(root, manifest)
-    return State(root, manifest, report, graph.of(root, report)) if report.manifest else None
+    return State(root, manifest, report) if report.manifest else None
 
 
 def _state(kind: Kind | None, inst) -> str:
@@ -97,6 +113,22 @@ class Seen:
     said: str  # its text at the commit, empty for a new file
     before: str = ""
     after: str = ""
+    outside: Outside | None = None  # the thing as its system told of it, for one in another system
+
+
+def outside(it: Outside, kinds: Mapping[str, Kind]) -> Seen:
+    """The last change heard of a thing of a type in another system."""
+    t, cycle = it.told, kinds[it.kind].lifecycle
+    move = f"{t.was or 'no state'} -> {t.state or 'no state'}" if t.change == "edited" and t.was != t.state else t.change
+    return Seen(Change(it.path, it.kind, move), "", t.was if cycle and t.change != "new" else "", t.state if cycle else "", it)
+
+
+def since(now: State, rev: str) -> Iterator[Seen]:
+    """Each thing of a type in another system in which a change was heard after the commit `rev` was made."""
+    moved = [it for it in now.report.heard.things() if it.told.heard]
+    if moved:
+        made = datetime.fromtimestamp(int(git.line(now.root, "log", "-1", "--format=%ct", rev, "--")), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        yield from (outside(it, now.report.kinds) for it in moved if it.told.heard >= made)
 
 
 def changes(now: State, rev: str) -> Iterator[Seen]:
@@ -149,7 +181,7 @@ def broken(now: State, found: Iterable[Seen]) -> Iterator[Next]:
 def at_hand(root: Path, manifest: Path, report: object, rev: str) -> tuple[list[Violation], list[Note]]:
     """For `check`: the links it refuses in the change since `rev`, and the next step for each thing that changed.
     Both are empty when git holds no such commit."""
-    now = State(root, manifest, report, graph.of(root, report))
+    now = State(root, manifest, report)
     try:
         found = list(dict.fromkeys(follows(now, changes(now, rev))))
     except NoAnswer:
@@ -180,45 +212,58 @@ def sets_off(kinds: dict[str, Kind], name: str) -> bool:
 
 
 def follows(now: State, found: Iterable[Seen]) -> Iterator[Next]:
-    """What each change sets off, from what the types and the links declare."""
+    """What each change sets off, from what the types and the links declare. Where the thing is makes no difference, but that
+    `check` refuses a file that breaks its type, and of a thing in another system somebody has to be told."""
     found = list(found)
     kinds = now.report.kinds
-    ctx = validate.Context.of({**BUILTIN, **kinds}, now.report.instances, now.report.manifest.discriminator)
+    ctx = validate.Context.of({**BUILTIN, **kinds}, now.report.things, now.report.manifest.discriminator, elsewhere=now.report.heard.meant)
     sources: dict[str, list[str]] = {}
     for path, _, source in behind.dependencies(now.report.instances, ctx):
         if source:
             sources.setdefault(source, []).append(path)
-    touched, here = {s.change.path for s in found}, {i.path: i for i in now.report.instances}
+    touched, here = {s.change.path for s in found}, {i.path: i for i in now.report.things}
     map_ = parts.parts(now.root, now.report.manifest, kinds, now.report.instances)
     held, book = parts.texts(now.root, map_), parts.Book.beside(now.manifest)
-    for c, before, after in ((s.change, s.before, s.after) for s in found):
+    for seen in found:
+        c, before, after, it = seen.change, seen.before, seen.after, seen.outside
         kind = kinds.get(c.type)
         if before and after and before != after and kind:
             for h in kind.hooks_on(before, after):
                 if h.hook is not HookKind.GUARD:
                     yield Next(c.path, f"`{c.type}` has a hook on {c.move}", (f"run `{h.skill}`" if h.skill else "") + (": " if h.skill and h.does else "") + h.does)
-        if kind and kind.lifecycle and before != after and after and not kind.lifecycle.next(after):
+        if kind and kind.lifecycle and before != after and after and c.path in here and not kind.lifecycle.next(after):
             goal, left = validate.unproven(here[c.path], ctx)
             named = [f"#{n}" for n, said in left.items() if said]
             if named:
                 yield Next(c.path, f"`{goal}` has no proof yet for {', '.join(named)}", "link where each landed in its `Proof`")
         event = {"new": "document-created", "gone": "", "moved": ""}.get(c.move, "document-updated" if before == after else "lifecycle-changed")
-        payload = {"path": c.path, "type": c.type, "from-status": before, "to-status": after}
+        payload = {**(it.told.fields if it else {}), "path": c.path, "type": c.type, "from-status": before, "to-status": after}
         for name, k in kinds.items():
             for s in k.logic.subscriptions:
                 if s.event == event and dispatch.holds(dispatch.condition(s.condition), payload, now.root):
                     yield Next(c.path, f"`{name}` listens for {event} when {s.condition}", f"run its `{s.handler}`")
         for path in sorted(set(sources.get(c.path, ())) - touched):
-            yield Next(c.path, f"`{path}` is written from it", "read that file again, and update it or set its `checked-at`")
+            yield Next(c.path, f"`{path}` is written from it", "read that file again, and update it" + (" if it no longer holds" if it else " or set its `checked-at`"))
         if c.path in held and parts.behind(held[c.path], book):
             yield Next(c.path, "its last test was of other words", f"try it again, then `parts --tested WHERE {c.path}`")
         for path, do in made(now, c):
             if path not in touched:
                 yield Next(c.path, f"`{path}` is made from it", do)
+        if it and kind.lifecycle and before and after and after != before and after in kind.lifecycle.reachable(None) and after not in kind.lifecycle.reachable(before):
+            yield Next(c.path, f"`{c.type}` has no move from {before} to {after}", "ask whoever made it, or add the move to the type")
+        for v in now.report.unfit.get(c.path, ()) if it and not it.told.gone else ():
+            yield Next(c.path, f"it does not fit `{c.type}`: {v.message}", f"mend it in {it.system.name}, or change the type")
         late = [t for p in map_ if c.path in p.steps for t in p.texts if t not in touched and parts.behind(held[t], book)]
         if late:
             yield Next(c.path, f"{len(late)} texts were tested under its old rules", "`parts` lists them")
-    yield from broken(now, found)
+    yield from broken(now, [s for s in found if not s.outside])
+
+
+def lost(report, gone: Collection[str], known: Container[tuple[str, str]] = ()) -> Iterator[Next]:
+    """Each file that still names a thing of `gone`, which its system took away, but for the pairs of a file and a thing in `known`."""
+    for path, it in report.heard.linked(report.instances) if gone else ():
+        if it.path in gone and it.told.gone and (path, it.path) not in known:
+            yield Next(it.path, f"`{path}` still names it", "change that link", True)
 
 
 def main(argv: list[str]) -> int:
@@ -232,16 +277,18 @@ def main(argv: list[str]) -> int:
     root = args.root.resolve()
     manifest = (args.manifest or root / ".substrate" / "manifest.md").resolve()
 
-    def run(at: Path, file: Path) -> tuple[list[Change], list[Next]] | None:
+    def run(at: Path, file: Path) -> tuple[list[Change], list[Next], set[str]] | None:
         now = read(at, file) if file.is_file() else None
         if now is None:
             return None
-        found = list(changes(now, args.rev))
-        return [s.change for s in found], list(dict.fromkeys(follows(now, found)))
+        found = [*changes(now, args.rev), *since(now, args.rev)]
+        away = {s.change.path for s in found if s.outside}
+        return [s.change for s in found], list(dict.fromkeys([*follows(now, found), *lost(now.report, away)])), away
 
     try:
         if args.staged:
             with githooks.staged(root) as tree:
+                heard.carry(manifest, tree / manifest.relative_to(root))
                 out = run(tree, tree / manifest.relative_to(root))
         else:
             out = run(root, manifest)
@@ -251,9 +298,9 @@ def main(argv: list[str]) -> int:
     if out is None:
         print(f"substrate changed: no manifest at {manifest} that loads", file=sys.stderr)
         return 2
-    found, after = out
+    found, after, away = out
     if args.json:
         print(json.dumps({"changes": [asdict(c) for c in found], "next": [asdict(n) for n in after]}, indent=2))
     else:
-        print("\n".join(told(found, after)) if found else "Nothing a type holds has changed.")
+        print("\n".join(told(found, after, away)) if found else "Nothing a type holds has changed.")
     return 1 if any(n.broken for n in after) else 0

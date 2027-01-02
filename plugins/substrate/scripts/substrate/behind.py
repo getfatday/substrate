@@ -26,7 +26,7 @@ from . import events, git
 from .files import Files
 from .lint import values
 from .model import ANY_KIND, FieldType, Instance, Note
-from .validate import Context, link_items
+from .validate import Context, link_items, path_key
 
 DEPENDS_ON, CHECKED_AT = "depends-on", "checked-at"
 SHORT = 10  # characters of a commit id that a note shows
@@ -107,6 +107,8 @@ def notes(root: Path, manifest: str, instances: Iterable[Instance], ctx: Context
     out: list[Note] = []
     sources: dict[str, set[str]] = {}
     for path, value, source in dependencies(instances, ctx):
+        if source is None and "://" in value and ctx.elsewhere and ctx.elsewhere(ANY_KIND, value) or source and ctx.paths[path_key(source)].system:
+            continue  # a thing in another system, whose changes `hear` tells and no commit holds
         if source is None:
             out.append(Note(path, f"`{DEPENDS_ON}` names `{value}`, which is no file a kind binds, so no change to it shows here"))
         elif source != path:
