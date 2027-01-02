@@ -46,6 +46,10 @@ Your files may say it under another name, such as `requires`. The type of those 
 
 In a repository Substrate has set up, ask in your own words, such as "connect our ticket system". You get an adapter: a small program, in any language, that tells Substrate what is in that system, with saved answers that test it. Then a plan can wait for a ticket, and `python3 .substrate/substrate hear` says what changed there and what that sets off. It asks only when somebody runs it. An update keeps your adapter as it is. `.substrate/kinds/adapter.md` says how one works.
 
+## Wait for another repository
+
+A plan can wait for a goal, one part of a goal or a whole plan in another repository on GitHub. Ask for it in your own words, or put the file's address on the step's `Depends on:` line, such as `https://github.com/ada/shop/blob/HEAD/docs/goals/shelves.md#part-2`. `.substrate/adapters/repository.md` says how to turn it on and what it can read. `python3 .substrate/substrate hear` then looks, and says which step may start. Nothing is written there.
+
 ## See how the parts fit
 
 Run `python3 .substrate/substrate parts` to see each kind, the words that open it, its skill, the playbook its steps come from and its files. It also lists each skill, agent or prompt of yours that should be tried again, once you have recorded a trial with `--tested`.
@@ -60,9 +64,10 @@ Run `python3 .substrate/substrate changed` to see what you changed since the las
 
 Each version has [release notes](https://github.com/getfatday/substrate/releases) that say what is new, what is fixed and what stopped working. After an update, run `/substrate:setup` in each repository that uses Substrate.
 
-Two parts do that kind of work for you. Ask for one in your own words, such as "keep this repository up to date with Substrate by itself", or run `/substrate:setup` and name it. The plan says what your yes allows.
+Three parts do that kind of work for you. Ask for one in your own words, such as "keep this repository up to date with Substrate by itself", or run `/substrate:setup` and name it. The plan says what your yes allows.
 
 - `updates` adds a job on GitHub that opens a pull request when there is a newer Substrate. Nothing changes until you merge it.
+- `waits` adds a job on GitHub that looks each day at what your plans wait for in other repositories, and opens an issue when a step may start.
 - `commit-check` turns the check before each commit on in every clone where somebody starts Claude Code. To turn it on in one clone, run `python3 .substrate/substrate commit-check`.
 
 ## Report a problem

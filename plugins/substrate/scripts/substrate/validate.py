@@ -27,8 +27,9 @@ WIKILINK = re.compile(r"\[\[([^\]|#]*)(?:[#|][^\]]*)?\]\]")
 MARKDOWN_LINK = re.compile(r"\[[^\]]*\]\((?:<([^>]+)>|([^)#]+?))\s*(?:#[^)]*)?\)")
 # A file's address on GitHub, `https://github.com/<owner>/<repo>/blob/<ref>/<path>`, which a PR body
 # posted to the forge needs, since GitHub resolves no relative link there (D152). The path after the
-# ref is the path from the root. The ref is one segment, such as `main`.
-GITHUB_FILE = re.compile(r"https://github\.com/[^/]+/[^/]+/(?:blob|tree|raw)/[^/]+/(.+)")
+# ref is the path from the root. The ref is one segment, such as `main`. An address in another repository leads to no file
+# here, which heard.Heard.meant says, since it knows what this one is called.
+GITHUB_FILE = re.compile(r"https://github\.com/([^/]+/[^/]+)/(?:blob|tree|raw)/[^/]+/(.+)")
 
 
 def wikilink(ident: str) -> str | None:
@@ -47,7 +48,7 @@ def link_path(ident: str, source: str | None = None) -> str | None:
     m = MARKDOWN_LINK.fullmatch(ident.strip())
     target = urllib.parse.unquote((m[1] or m[2]).strip()) if m else ""
     if (url := GITHUB_FILE.fullmatch(target)) is not None:
-        return url[1].strip("/").removesuffix(".md")
+        return url[2].strip("/").removesuffix(".md")
     if not target or "://" in target:
         return None
     joined = os.path.normpath(os.path.join(os.path.dirname(source or ""), target))
@@ -148,6 +149,9 @@ class Context:
         already fails the run, and a cascade of unresolved links would only hide it. A link that a file's
         own path gives (Rooted) names the file there and no other of its name.
         """
+        if it := self.elsewhere(target, ident) if self.elsewhere and "://" in ident else None:
+            inst = None if it.away else self.paths.get(path_key(it.path))
+            return inst if inst and self.kinds[inst.kind].is_a(target) else None
         path = ident if isinstance(ident, Rooted) else link_path(ident, source)
         if path is not None:  # the file at that path, or its folder's index, then by name as any link (D134)
             inst = self.at(path)
@@ -166,9 +170,7 @@ class Context:
         if target != ANY_KIND and n is not None:
             found = [i for own, i in self.numbers.get(n.digits, ()) if n.names(own) and ((kind := self.kinds.get(i.kind)) is None or kind.is_a(target))]
             return found[0] if len(found) == 1 else None
-        it = self.elsewhere(target, ident) if self.elsewhere and "://" in ident else None
-        inst = self.paths.get(path_key(it.path)) if it else None
-        return inst if inst and self.kinds[inst.kind].is_a(target) else None
+        return None
 
 
 def _is_date(v: str) -> bool:
@@ -553,7 +555,7 @@ def link_unresolved(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violat
         if ctx.resolve(f.target, v, inst.path) is None and (f.source is not Source.PATH or f.required):  # its path alone claims no file
             it = ctx.elsewhere(f.target, v) if ctx.elsewhere else None
             other = ctx.at(path) if (path := link_path(v, inst.path)) is not None else ctx.paths.get(path_key(it.path)) if it else None
-            if it and (it.told.gone or not it.told.at):
+            if it and (it.away or it.told.gone or not it.told.at):
                 if it.told.gone and "://" not in v:  # `link-gone` tells of a link that is written out
                     yield Violation(inst.path, "link-unresolved", f"`{f.name}` names `{v}`, which is {it.says()}", f"name a {f.target} that is there in `{f.name}`, or run `python3 .substrate/substrate hear` if it is there now")
             elif other is not None:

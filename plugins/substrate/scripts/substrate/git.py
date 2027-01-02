@@ -12,6 +12,7 @@ A caller with a git command of its own, such as a commit or a setting, runs it t
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
@@ -22,6 +23,7 @@ from .adapter import Adapter, Answer, Event, Item, NoAnswer, Said
 from .files import utc
 
 
+REMOTE = re.compile(r"^(?!file:)(?:[\w+]+://[^/]+/|[^/:]+:)(?:.*/)?([^/]+/[^/]+?)(?:\.git)?/?$")  # the last two words of an address, such as git@github.com:ada/shop.git
 NONE = "0" * 40  # git's word for no text, or one it has not stored
 
 
@@ -93,6 +95,13 @@ def shallow(root: Path) -> frozenset[str]:
     """The commits a shallow clone ends at, which git reads as if each had written every file it holds."""
     file = root / line(root, "rev-parse", "--git-path", "shallow")
     return frozenset(file.read_text(encoding="utf-8").split()) if file.is_file() else frozenset()
+
+
+def names(root: Path) -> frozenset[str]:
+    """What this repository is called where its remotes are, as `owner/name` in small letters. A remote that is a folder gives no name."""
+    urls = line(root, "config", "--get-regexp", r"^remote\..*\.url$", refused="").splitlines()
+    found = (REMOTE.search(u.partition(" ")[2].lower()) for u in urls)
+    return frozenset(m[1] for m in found if m)
 
 
 def joining(root: Path) -> bool:

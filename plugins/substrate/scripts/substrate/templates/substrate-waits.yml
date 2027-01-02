@@ -1,0 +1,53 @@
+# Looks once a day at what the plans here wait for elsewhere, such as a goal in another repository or a
+# pull request, and opens one issue for each step that may start. It opens one too for a wait that will
+# never end.
+#
+# It only looks, so the other repository needs no change, no token of this one and no word of it. What a
+# plan waits for is asked through the adapters that `.substrate/manifest.md` names. The job's token can
+# read this repository and write its issues. In another one it sees what anybody may see: what it cannot
+# see fails the job, which says so, and no issue is opened for that.
+#
+# An issue is opened once. Close it when somebody has the step. GitHub stops a schedule in a public
+# repository where nothing happened for 60 days, and says so by mail. Delete this file to stop it.
+name: substrate-waits
+on:
+  schedule:
+    - cron: "43 4 * * *"
+  workflow_dispatch:
+permissions: {}
+concurrency: substrate-waits
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # every branch, since a plan says how far it is on the branch where it runs
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: open an issue for each step that may start
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          issues="repos/$GITHUB_REPOSITORY/issues" heard="$RUNNER_TEMP/heard.json" status=0
+          python3 .substrate/substrate hear --json > "$heard" || status=$?
+          if [ "$status" -gt 1 ]; then exit "$status"; fi
+          gh api --paginate "$issues?state=all&per_page=100&creator=github-actions%5Bbot%5D" --jq '.[].title' > "$RUNNER_TEMP/told.txt"
+          jq -c '.next[] | select(.broken | not)' "$heard" | while read -r next; do
+            title=$(jq -r .why <<< "$next")
+            if grep -qxF -- "$title" "$RUNNER_TEMP/told.txt"; then
+              echo "There is an issue already: $title"
+              continue
+            fi
+            body=$(jq -r '"About \(.path)\n\nNext: \(.do)."' <<< "$next")
+            gh api "$issues" -f title="$title" -f body="$body" --jq .html_url
+          done
+          if [ "$status" -ne 0 ]; then
+            echo "::error::Something that a plan here waits for gave no answer. The lines above say what, and why."
+            exit 1
+          fi

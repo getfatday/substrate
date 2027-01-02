@@ -66,9 +66,10 @@ Under HOST it writes:
                             refuses a push that adds a workflow from a token without workflow
                             permission, so a host asks for it
 
-Two parts only setup adds, with `--with updates` and `--with commit-check`, since its plan says what a
-yes to each allows: .github/workflows/substrate-updates.yml, a weekly job that opens a pull request for
-a newer Substrate, and a hook in .claude/settings.json that turns the pre-commit check on in
+Three parts only setup adds, with `--with` and the name, since its plan says what a yes to each allows:
+`updates`, .github/workflows/substrate-updates.yml, a weekly job that opens a pull request for a newer
+Substrate, `waits`, .github/workflows/substrate-waits.yml, a daily job that opens an issue for each step
+of a plan whose wait for something elsewhere is over, and `commit-check`, a hook in .claude/settings.json that turns the pre-commit check on in
 each clone (githooks.turn_on).
 
 `--no-library` leaves out the library, its agents and the router, 187 files and 3.9 MB, for a host
@@ -139,7 +140,7 @@ WORKFLOWS = ".github/workflows"
 CI = (WORKFLOWS, "substrate-check.yml")
 # The parts that run outside a person's own work, so a host takes each only when somebody names it.
 # A job is one file that GitHub runs, and COMMIT_CHECK one hook in SETTINGS.
-JOBS = {"ci": CI, "updates": (WORKFLOWS, "substrate-updates.yml")}
+JOBS = {"ci": CI, "updates": (WORKFLOWS, "substrate-updates.yml"), "waits": (WORKFLOWS, "substrate-waits.yml")}
 COMMIT_CHECK = "commit-check"
 EXTRAS = (*JOBS, COMMIT_CHECK)
 # The workflow library and its manifest, whose targets name the adapters it must render for.

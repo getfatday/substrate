@@ -103,7 +103,9 @@ def main(argv: list[str]) -> int:
         known = next((s for s in before.named if key(s.name) == key(args.name)), None)
         return no(f"{known.path} has no `links`, so no link is its own, and no row binds a type to it" if known else unnamed(root, manifest, report, args.name))
     if not chosen:
-        print("No adapter the manifest names holds links or has a type bound to it, so nothing was asked." + _spare(before, report))
+        if args.json:
+            print(json.dumps({"changes": [], "next": [], "events": []}))
+        print("No adapter the manifest names holds links or has a type bound to it, so nothing was asked." + _spare(before, report), file=sys.stderr if args.json else sys.stdout)
         return 0
     when = now()
     linked: dict[str, dict[str, Outside]] = {}
@@ -291,6 +293,12 @@ def _plans(report, before: Heard, after: Heard, moved: set[str]) -> tuple[list[N
         if not kind or steps.RULE not in kind.rules or i.fields.get("status") not in steps.RUNS:
             continue
         plan = steps.read(i.prose)
+        if there := steps.running(i.file):  # the run writes there how far it is
+            try:
+                runs = steps.Plan(there[1])
+            except (steps.CannotRun, steps.Refused):
+                continue
+            plan = runs.steps if runs.status in steps.RUNS else []
         was, is_ = steps.order(plan, before.look), steps.order(plan, after.look)
         for s in plan:
             mine = [it for link in s.links if (it := after.find(link)).path in moved]

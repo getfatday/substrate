@@ -431,17 +431,22 @@ def alone(repo: Path) -> Iterator[None]:
         yield
 
 
-def newer(file: Path, text: str) -> str | None:
-    """The plan's own branch, `plan/<slug>`, when its remote holds a newer copy than the one at hand, which
-    is another branch's, or this branch's before a pull. Trunk's copy stays as it was approved while the run goes on, so nothing is read or claimed there."""
+def running(file: Path) -> tuple[str, str] | None:
+    """The plan's own branch, `plan/<slug>`, and the copy on its remote, where this one is another branch's, or this branch's
+    before a pull. Trunk's copy stays as it was approved while the run goes on, so nothing is read or claimed there."""
     branch = f"plan/{file.stem}"
     try:
         if git.line(file.parent, "branch", "--show-current") == branch and git.line(file.parent, "rev-list", "--count", f"HEAD..refs/remotes/origin/{branch}") == "0":
             return None
-        there = git.line(file.parent, "show", f"refs/remotes/origin/{branch}:./{file.name}")
+        return branch, git.line(file.parent, "show", f"refs/remotes/origin/{branch}:./{file.name}")
     except GitError:  # no git, or no such branch, or no such file on it
         return None
-    return None if there == text.strip() or Plan(text).status == "done" else branch
+
+
+def newer(file: Path, text: str) -> str | None:
+    """The branch of running(), when its copy is another than the one at hand, and that one is not done."""
+    there = running(file)
+    return None if there is None or there[1] == text.strip() or Plan(text).status == "done" else there[0]
 
 
 def take_in(file: Path) -> str:
@@ -589,9 +594,12 @@ def finish(file: Path) -> list[str]:
 
     kind = report.kinds.get("plan")
     inst = next((i for i in report.instances if i.file.resolve() == file), None) or kind and bind.read(file, root, kind)[0]
-    ctx = validate.Context.of(report.kinds, report.instances, report.manifest.discriminator)
+    ctx = validate.Context.of(report.kinds, report.instances, report.manifest.discriminator, elsewhere=report.heard.meant)
     goal, said = validate.served(inst, ctx) if inst else None, []
-    if goal is None and any(s.delivers for s in plan.steps):
+    away = report.heard.meant("goal", str(inst.fields["goal"])) if inst and not goal and inst.fields.get("goal") else None
+    if away and away.away:  # nothing is written into another repository from here
+        said = [f"{away.link}: it is in another repository, so give #{n} this as its `Proof` there: {proof}" for n, proof in _proofs(plan, None)[0].items()]
+    elif goal is None and any(s.delivers for s in plan.steps):
         raise Refused("a `Delivers:` line names parts of a goal, and its `Goal:` line leads to none in this repository")
     if goal:
         said = _credit(plan, file, goal, [*validate.unproven(inst, ctx)[1]], validate.parts(goal.prose))
@@ -600,19 +608,23 @@ def finish(file: Path) -> list[str]:
     return [f"{file.relative_to(root)}: every step has landed, and the plan is done", *said]
 
 
+def _proofs(plan: Plan, here: str | None) -> tuple[dict[str, str], dict[str, list[str]]]:
+    """By the number of each part of the goal that the plan's steps deliver, its proof, or the steps of it that were dropped.
+    `here` is the plan as the goal links to it, for a commit. A goal elsewhere gets the commit's id alone."""
+    gives = {n: [s for s in plan.steps if n in s.delivers] for s in plan.steps for n in s.delivers}
+    short = {n: ids for n, by in gives.items() if (ids := [s.id for s in by if "Dropped" in s.marks])}
+    return {n: ", ".join(dict.fromkeys(f"[merged]({at})" if "://" in at else f"[{at[:7]}]({here})" if here else at for at in (s.marks["Landed"] for s in by)))
+            for n, by in gives.items() if n not in short}, short
+
+
 def _credit(plan: Plan, file: Path, goal: Instance, left: list[str], parts: Collection[str]) -> list[str]:
     """Write the proof of each part in `left` that the plan's steps delivered into the goal. One whose step was dropped
     may be there in part, so its proof is for a person to write."""
-    gives = {n: [s for s in plan.steps if n in s.delivers] for s in plan.steps for n in s.delivers}
-    if strange := [f"#{n}" for n in gives if n not in parts]:
+    if strange := list(dict.fromkeys(f"#{n}" for s in plan.steps for n in s.delivers if n not in parts)):
         raise Refused(f"a `Delivers:` line names {', '.join(strange)}, and {goal.path} has no such part")
-    here = os.path.relpath(file, goal.file.parent).replace(os.sep, "/")
-    short = {n: [s.id for s in gives[n] if "Dropped" in s.marks] for n in left if n in gives}
-    proofs = {
-        n: ", ".join(dict.fromkeys(f"[merged]({at})" if "://" in at else f"[{at[:7]}]({here})" for at in (s.marks["Landed"] for s in gives[n])))
-        for n, dropped in short.items() if not dropped
-    }
-    said = [f"{goal.path}: #{n} gets no proof from here, since PR {', '.join(ids)} was dropped" for n, ids in short.items() if ids]
+    found, dropped = _proofs(plan, os.path.relpath(file, goal.file.parent).replace(os.sep, "/"))
+    proofs, short = ({n: of[n] for n in left if n in of} for of in (found, dropped))
+    said = [f"{goal.path}: #{n} gets no proof from here, since PR {', '.join(ids)} was dropped" for n, ids in short.items()]
     if proofs:
         goal.file.write_bytes(_change(lambda text: prove(text, proofs), _read(goal.file)).encode("utf-8"))
         said.append(f"{goal.path}: wrote the proof of {', '.join('#' + n for n in proofs)}")

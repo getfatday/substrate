@@ -2,6 +2,15 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:setup` in a repository that uses Substrate to bring its files up to date.
 
+## 0.32.0
+
+### New
+
+- **A plan can wait for work in another repository.** Put the address of a goal, one part of a goal or a plan on a step's `Depends on:` line, such as `https://github.com/ada/shop/blob/HEAD/docs/goals/shelves.md#part-2`. `python3 .substrate/substrate hear` fetches it and says when the step may start. Only what is on that repository's default branch counts. Nothing there is run or changed. Turn it on with the row `| .substrate/adapters/repository.md | adapter |` in `.substrate/manifest.md`. Once it is on, `hear` also asks about the other Markdown files on GitHub that your typed files link to.
+- **A repository can look each day by itself.** Ask `/substrate:setup` for the part `waits`. A job on GitHub then opens one issue here when a step may start. It sees public repositories only, and fails when it could not tell.
+- **A link to a file in another repository is no longer taken for a file in yours.** A plan can serve a goal that is elsewhere, and `plan done` prints the proof to put there.
+- **`hear` follows a plan on the branch where it runs.** It used to read the copy at hand, so a step that had become ready could go unsaid.
+
 ## 0.31.0
 
 ### New

@@ -51,6 +51,7 @@ LIBRARY = "library"  # the one part of a first run that is no template
 OFFERS = {
     "ci": "checks each push on GitHub",
     "updates": "opens a pull request when there is a newer Substrate, at most once a week",
+    "waits": "looks each day at what the plans here wait for in other repositories, and opens an issue when a step may start",
     materialize.COMMIT_CHECK: "turns the check before a commit on in every clone where somebody starts Claude Code",
 }
 GRANTS = {
@@ -59,6 +60,9 @@ GRANTS = {
 A second job takes the files the first one made, and runs none of them. It may push the branch `substrate/updates` and open, renew or close one pull request from it. GitHub has no smaller permission than writing to every branch, so what keeps it off the others is the text of that file. Nothing reaches the default branch until somebody merges, and what they merge then runs here, as after any run of setup.
 
 GitHub has to allow that pull request once. In the repository's Settings, under Actions, then General, turn on "Allow GitHub Actions to create and approve pull requests". It is off in a new repository of a person.""",
+    "waits": """Once this is on the default branch, GitHub runs this repository's own copy of Substrate each day, with the adapters that `.substrate/manifest.md` names. They ask about what the plans here link to, in other repositories too, and only read there. The job opens an issue here for each step that may start, and for each wait that will never end, once. It starts no agent and changes no file. Its token can read this repository and write its issues, and nothing in any other one.
+
+It sees of another repository what anybody may see. For a private one the job fails and says so. Until the manifest names an adapter for what a plan waits for, it finds nothing.""",
     materialize.COMMIT_CHECK: """When somebody starts a session of Claude Code in a clone of this repository, on any machine, it puts one file into that clone's `.git/hooks`, which runs the check before each commit. It asks nobody there. A clone that has git hooks of its own stays as it is, and so does each clone where nobody starts Claude Code.""",
 }
 # The folders setup writes in, the first that holds a path, and what a person finds there.
@@ -73,6 +77,7 @@ PLACES = (
     (materialize.SETTINGS, "the hooks that run in a session, such as the one that refuses an edit that would break a typed file"),
     ("/".join(materialize.CI), "the check of each push on GitHub, which also tries your adapters"),
     ("/".join(materialize.JOBS["updates"]), "the job on GitHub that opens a pull request for a newer Substrate"),
+    ("/".join(materialize.JOBS["waits"]), "the job on GitHub that opens an issue when a step of a plan may start"),
 )
 
 

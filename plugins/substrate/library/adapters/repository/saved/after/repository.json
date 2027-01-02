@@ -1,0 +1,13 @@
+{
+ "ada/shop": {
+  "branch": "main",
+  "files": {
+   ".substrate/manifest.md": "---\nschema-version: 5\n---\n\n# Substrate\n\nThe shop's types.\n\n## Collections\n\n| glob | kind |\n|---|---|\n| docs/goals/*.md | goal |\n| docs/plans/*.md | plan |\n\n## Kinds\n\n| name | path |\n|---|---|\n| goal | kinds/goal.md |\n| plan | kinds/plan.md |\n",
+   ".substrate/kinds/goal.md": "---\nname: goal\ndescription: What an owner asked for, part by part.\nrules: [field-required, field-type, goal-delivered, status-transition]\n---\n\n# Goal\n\n## Fields\n\n| name | type | required | values |\n|---|---|---|---|\n| status | enum | yes | open, delivered |\n\n## Lifecycle\n\n| from | to |\n|---|---|\n| | open |\n| open | delivered |\n| delivered | open |\n",
+   ".substrate/kinds/plan.md": "---\nname: plan\ndescription: The steps of a change.\nrules: [field-required, field-type, status-transition]\n---\n\n# Plan\n\n## Fields\n\n| name | type | required | values |\n|---|---|---|---|\n| status | enum | yes | draft, approved, in-progress, done |\n\n## Lifecycle\n\n| from | to |\n|---|---|\n| | draft |\n| draft | approved |\n| approved | in-progress |\n| in-progress | done |\n",
+   "docs/goals/shelves.md": "---\nstatus: delivered\n---\n\n# Every shelf holds\n\n## Parts\n\n| # | Part | Needs | Lands at | Proof |\n|---|---|---|---|---|\n| 1 | The wood is cut | | `main` | [merged](https://github.com/ada/shop/pull/3) |\n| 2 | The shelf is up | 1 | `main` | [merged](https://github.com/ada/shop/pull/7) |\n| 3 | The shelf is blue | | `main` | dropped: \"leave the wood as it is\" |\n",
+   "docs/plans/hinges.md": "---\nstatus: done\n---\n\n# New hinges\n",
+   "docs/goals/lamps.md": "---\nstatus: open\n---\n\n# Every lamp is lit\n\n## Parts\n\n| # | Part | Needs | Lands at | Proof |\n|---|---|---|---|---|\n| 1 | The lamp is hung | | `main` | |\n"
+  }
+ }
+}

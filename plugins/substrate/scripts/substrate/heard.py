@@ -26,7 +26,7 @@ from dataclasses import dataclass, field, fields, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import bind, provenance, systems, validate
+from . import bind, git, provenance, systems, validate
 from .adapter import Answer, Item, Said, one_line
 from .lint import values
 from .model import ANY_KIND, Bound, Instance, Kind, Manifest, Note, Rule, Violation
@@ -121,8 +121,9 @@ class Outside:
     id: str = ""
     system: System | None = None  # None when no adapter that runs has such links
     told: Told = Told()
-    hint: str = ""  # with no system, what would give it one
+    why: str = "no adapter the manifest names holds such links"  # with no system, the reason
     kind: str = ""  # the type of this repository it is of, where a row binds one
+    away: bool = False  # it is a file of another repository, whose types are not the ones here
 
     @property
     def path(self) -> str:
@@ -137,7 +138,7 @@ class Outside:
     def says(self) -> str:
         """What was last heard of it and when, or why it is not checked."""
         if not self.system:
-            return f"not checked, since no adapter the manifest names holds such links{self.hint}"
+            return f"not checked, since {self.why}"
         name, t = self.system.name, self.told
         if not t.at:
             return f"not checked, since {f'{name} gave no answer {ago(t.tried)}: {t.why}' if t.tried else f'nobody has asked {name}'}"
@@ -177,11 +178,12 @@ class Heard:
     """What each adapter the manifest names last said, of those that have `links` or that a row binds a type to. `others`
     reads the adapters beside the manifest that it does not name, which is done only for a link that none of the first has."""
 
-    def __init__(self, manifest: Path, named: Iterable[System], others: Callable[[], Iterable[System]] = tuple, bound: Iterable[Bound] = (), kinds: Mapping[str, Kind] | None = None) -> None:
+    def __init__(self, manifest: Path, named: Iterable[System], others: Callable[[], Iterable[System]] = tuple, bound: Iterable[Bound] = (), kinds: Mapping[str, Kind] | None = None, called: Callable[[], Collection[str]] = tuple) -> None:
         self.folder = bind.beside(manifest, "heard")
         self.named, self.bound, self.kinds = list(named), tuple(bound), kinds or {}
         self.systems = [s for s in self.named if s.links or any(b.system == s.name for b in self.bound)]
         self.others = functools.cache(lambda: list(others()))
+        self.called = functools.cache(called)
         self._kind = {(b.system, b.of): b.kind for b in self.bound if b.kind in self.kinds}
         self._told: dict[str, Record] = {}
         self._ids: dict[str, dict[str, str]] = {}
@@ -232,19 +234,30 @@ class Heard:
         return Outside(link or own, id, system, told, kind=self._kind.get((system.name, told.type), ""))
 
     def find(self, link: str) -> Outside:
-        """The thing a link leads to, and whose it is. Of two adapters that hold such links, the manifest's first."""
+        """The thing a link leads to, and whose it is. Of two adapters that hold such links, the manifest's first. A file of
+        this repository is here, so no adapter is asked about it."""
+        if self.away(link) is False:
+            return Outside(link, why="it is a file of this repository. Link the pull request that the step waits for")
         for s in self.systems:
             if m := s.links and s.links.match(link):
                 return self.thing(s, m[1], m[0])
         other = next((s for s in self.others() if s.links and s.links.match(link)), None)
-        return Outside(link, hint=f". {other.path} does, once `## Collections` has the row `{row(other)}` at its top" if other else "")
+        return Outside(link, why=f"{Outside.why}. {other.path} does, once `## Collections` has the row `{row(other)}` at its top") if other else Outside(link)
+
+    def away(self, link: str) -> bool | None:
+        """Whether an address on GitHub leads to a file of another repository. None for any other link, and where no remote says what
+        this one is called."""
+        file = validate.GITHUB_FILE.match(link)
+        return file[1].lower() not in names if file and (names := self.called()) else None
 
     def meant(self, target: str, value: str) -> Outside | None:
         """The thing that a link field's value names, by its link or its id, where the type `target` has its things in
         another system. None when it has none there, or the value can name no such thing."""
         bound = [b for b in self.bound if b.kind in self.kinds and self.kinds[b.kind].is_a(target)]
         if "://" in value:
-            it = self.find(next(iter(links(value)), ""))
+            it = self.find(link := next(iter(links(value)), ""))
+            if self.away(link):
+                return replace(it, away=True)
             return it if it.system and it.system.name in {b.system for b in bound} else None
         name = validate.wikilink(value) or value
         if target == ANY_KIND or validate.link_path(name) is not None:  # any file's name would do, or it is the path of one
@@ -355,7 +368,7 @@ def of(root: Path, manifest: Manifest, kinds: Mapping[str, Kind]) -> Heard:
         return [systems.read(inst)[0] for inst in found if inst]
 
     beside = lambda: sorted((manifest.path.parent / provenance.ADAPTERS).glob("*.md"))  # noqa: E731
-    return Heard(manifest.path, read((root / c.glob, c.kind) for c in manifest.collections), lambda: [s for s in read((f, systems.KIND) for f in beside()) if not systems.named(manifest, s)], manifest.bound, kinds)
+    return Heard(manifest.path, read((root / c.glob, c.kind) for c in manifest.collections), lambda: [s for s in read((f, systems.KIND) for f in beside()) if not systems.named(manifest, s)], manifest.bound, kinds, lambda: git.names(root))
 
 
 def near(file: Path) -> Heard:
