@@ -6,7 +6,8 @@ system, and whatever else a file links to in a system the manifest names an adap
 of it (heard.py), and its path is the link. A link's `field` says how one points at another: a field
 of its type (`supersedes`), what its type declares (`extends`, `links to`, `runs`), or `names` for a mention in its
 text. A mention is a file link, a path, a name in code or in bold, a `/command`, or a playbook's title inside a
-sentence. Fenced code is an example and is not read.
+sentence. Fenced code is an example and is not read. A markdown file with no type is a thing of the type `file`, and of
+its text only the file links are read: what else it names may be anything.
 
 `dangling` holds the links that lead nowhere. Only a form that can mean nothing else counts there: a file link, a path
 to a `SKILL.md` or a playbook, and a bold name that the word "skill" follows. Any other unknown word is only a word.
@@ -22,13 +23,16 @@ from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
 
-from . import index, parse, validate
-from .bind import display
+from . import index, parse, provenance, validate
+from .bind import HOME, display, glob_regex
+from .files import Files
 from .heard import Heard, Outside
 from .model import BUILTIN, Instance, Kind, Link, Manifest, reference
 
 NAMES = "names"
+FILE = "file"  # the type of a markdown file that has none
 TEXTS = (("skills/principle-*/SKILL.md", "principle"), ("skills/*/SKILL.md", "skill"), ("skills/*/playbooks/*.md", "playbook"), ("agents/*.md", "agent"), ("skills/*/worker.md", "prompt"))
+PLAIN = re.compile(r"[A-Za-z]+")  # a name that is one plain word, as `LICENSE` is
 OUTSIDE = ("create-skill", "skill-creator")  # skills a harness brings, which the library names
 CALLED = ("skill", "playbook", "procedure", "overlay", "principle", "agent", "prompt")  # what a bare name in a text most likely means, in this order
 MENTION = re.compile(
@@ -67,9 +71,10 @@ class Graph:
     dangling: tuple[Link, ...]  # `target` is what the text names
 
     def find(self, name: str) -> list[Thing]:
-        """The things with that name or path."""
+        """The things with that name or path. A name is that of a file with no type only when nothing with a type has it."""
         name = name.removeprefix("./").strip("/")
-        return [self.things[name]] if name in self.things else [t for t in self.things.values() if validate.key(name) in map(validate.key, t.called)]
+        found = [self.things[name]] if name in self.things else [t for t in self.things.values() if validate.key(name) in map(validate.key, t.called)]
+        return [t for t in found if t.type != FILE] or found
 
     def to(self, path: str) -> list[Link]:
         """The links that name a path which is no longer there."""
@@ -100,6 +105,24 @@ def _things(root: Path, manifest: Manifest, kinds: Mapping[str, Kind], instances
                 yield Thing(display(file, root), name, kind_name, _says(name, doc.frontmatter or {}, doc.prose), "")
 
 
+def _untyped(root: Path, manifest: Manifest, typed: Mapping[str, Thing]) -> Iterator[Thing]:
+    """Each markdown file with no type, outside Substrate's own folder and what the manifest ignores."""
+    for item in Files(root, [glob_regex(g) for g in manifest.ignore]).list(".md").found:
+        if item.id not in typed and not item.id.startswith(HOME):
+            yield Thing(item.id, PurePosixPath(item.id).stem, FILE, "", "")
+
+
+def _prose(root: Path, source: Thing) -> str:
+    """The words of a thing that may name others. Of a file with no type, nothing when it links to none or does not read."""
+    if source.type != FILE:  # a description names things too, such as "Use why for motivation"
+        return f"{source.says}\n\n{parse.read_document(root / source.path).prose}"
+    text = (root / source.path).read_text(encoding="utf-8", errors="replace")
+    try:
+        return parse.parse_document(text).prose if "](" in text else ""
+    except parse.ParseError:
+        return ""
+
+
 def _declared(root: Path, manifest: Manifest, kinds: Mapping[str, Kind]) -> Iterator[Link]:
     """What a type says of other types and of the texts that run its steps."""
     at = {name: display(path, root) for name, path in manifest.kinds.items()}
@@ -115,7 +138,7 @@ def _declared(root: Path, manifest: Manifest, kinds: Mapping[str, Kind]) -> Iter
 def _mentions(root: Path, source: Thing, names: Mapping[str, list[Thing]], ends: Mapping[str, str], titles: re.Pattern[str]) -> Iterator[tuple[str, bool]]:
     """Each thing or path a text names, and whether the form can mean nothing else."""
     path = PurePosixPath(source.path)
-    prose = f"{source.says}\n\n{parse.read_document(root / path).prose}"  # a description names things too, such as "Use why for motivation"
+    prose = _prose(root, source)
     homes = [str(path.parent), ".", *validate.libraries(root)]
 
     def named(text: str) -> str | None:
@@ -124,6 +147,8 @@ def _mentions(root: Path, source: Thing, names: Mapping[str, list[Thing]], ends:
         return min(found, key=lambda t: (order.index(t.type) if t.type in order else len(order), t.path)).path if found else None
 
     for m in MENTION.finditer(SHOWN.sub("", prose)):
+        if source.type == FILE and not m["file"]:
+            continue
         if m["rest"] == "SKILL.md":  # `<name>/SKILL.md` is any skill
             continue
         if m["rest"]:  # `<path>/worker.md`: the reader fills in the start
@@ -145,7 +170,7 @@ def _mentions(root: Path, source: Thing, names: Mapping[str, list[Thing]], ends:
             yield found, False
         elif m["sure"] and m["bold"] not in OUTSIDE and re.fullmatch(r"[a-z][\w-]*", m["bold"]):
             yield m["bold"], True
-    for m in titles.finditer(prose):
+    for m in titles.finditer(prose) if source.type != FILE else ():
         if found := named(m[0]):
             yield found, False
 
@@ -159,11 +184,14 @@ def _titles(things: Iterable[Thing]) -> re.Pattern[str]:
 
 
 def still_named(root: Path, graph: Graph, gone: Thing) -> list[str]:
-    """The things whose text holds the name of one that is gone, in a form that may mean it. None when another thing has that name."""
-    if graph.find(gone.name):
+    """The things whose text holds the name of one that is gone, in a form that may mean it. None when another thing has that
+    name, or when it is one plain word and no text calls a thing of that type by its name: `LICENSE` in code is a word first.
+    Substrate's own files are left out on both sides, since an upgrade writes them again."""
+    if any(t.type != FILE for t in graph.find(gone.name)) or gone.path.startswith(HOME) or PLAIN.fullmatch(gone.name) and gone.type not in CALLED:
         return []
     names = {validate.key(n): [gone] for n in gone.called}
-    return [t.path for t in graph.things.values() if t.path.endswith(".md") and not t.heard and t.type != "adapter" and any(at == gone.path for at, _ in _mentions(root, t, names, {}, _titles([gone])))]
+    return [t.path for t in graph.things.values() if t.path.endswith(".md") and not t.heard and t.type != "adapter" and not t.path.startswith(HOME)
+            and any(at == gone.path for at, _ in _mentions(root, t, names, {}, _titles([gone]))) and not provenance.wrote(root, t.path)]
 
 
 def _there(it: Outside) -> Thing:
@@ -184,6 +212,7 @@ def build(root: Path, manifest: Manifest, kinds: Mapping[str, Kind], instances: 
             names.setdefault(validate.key(name), []).append(t)
     ends = {"/".join(path.split("/")[-2:]): path for path in reversed(things)}
     titles = _titles(things.values())
+    things.update({t.path: t for t in _untyped(root, manifest, things)})
     outside = heard.instances() if heard else []
     links = dict.fromkeys([*validate.links([*instances, *outside], ctx), *_declared(root, manifest, kinds)])
     dangling: dict[Link, None] = {}

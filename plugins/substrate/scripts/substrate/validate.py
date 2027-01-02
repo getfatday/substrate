@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 from . import harness, parse, steps, systems
 from .adapter import Answer, Item, Said
-from .model import ANY_KIND, BUILTIN, RESERVED, Field, FieldType, Format, Instance, Kind, Link, Note, Role, Rule, Source, Violation, reference
+from .model import ANY_KIND, BUILTIN, RESERVED, Field, FieldType, Format, Instance, Kind, Link, Note, Role, Rooted, Rule, Source, Violation, reference
 
 if TYPE_CHECKING:
     from .heard import Outside  # heard reads this module
@@ -59,20 +59,42 @@ def path_key(path: str) -> str:
     return path.removesuffix(".md").casefold()
 
 
-NUMBERS = re.compile(r"[0-9]+(?:\s*,\s*[0-9]+)*")
-NUMBER = re.compile(r"(?:[A-Za-z]+[-_. ]?)?0*([0-9]+)(?![0-9A-Za-z])")
+ASKED = r"(?:([A-Z]{2,})[-_. ]?)?0*([0-9]+)"  # a number as a link gives it, alone or after the word its people use: `7`, `ADR-0007`
+BARE = ASKED.replace("([", "(?:[")
+NUMBERS = re.compile(rf"{BARE}(?:\s*,\s*{BARE})*")
+NUMBER = re.compile(r"(?:([A-Za-z]+)[-_. ]?)?0*([0-9]+)(?![0-9A-Za-z])")
 
 
-def number(ident: str) -> str | None:
-    """The number a file's id starts with, alone or after one word, without leading zeros: 7 for
-    `paper-7`, 12 for `0012-tides`. None for any other id (D215)."""
-    m = NUMBER.match(ident)
-    return m and m[1]
+@dataclass(frozen=True)
+class Number:
+    """A number without its leading zeros, and the word before it in lower case, empty when there is none."""
+
+    word: str
+    digits: str
+
+    @classmethod
+    def read(cls, m: re.Match[str] | None) -> Number | None:
+        return m and cls((m[1] or "").casefold(), m[2])
+
+    def names(self, file: Number) -> bool:
+        """Whether a link that gives this number names the file that carries that one. Two words must be the same."""
+        return self.digits == file.digits and (not self.word or file.word in ("", self.word))
+
+
+def number(ident: str) -> Number | None:
+    """The number a file's id starts with, alone or after one word: 7 for `paper-7`, 12 for
+    `0012-tides`. None for any other id (D215)."""
+    return Number.read(NUMBER.match(ident))
+
+
+def asked(link: str) -> Number | None:
+    """The number a link gives in place of a name: `7`, or `PAPER-7` with the word in capitals. None for any other link."""
+    return Number.read(re.fullmatch(ASKED, link.strip()))
 
 
 def link_items(value: object, many: bool = True) -> list[str]:
     """Each link a field's value holds, as text: the one, each of a list, or with `many` each number
-    of `7, 12`, as a person writes several in one line (D215)."""
+    of `7, ADR-12`, as a person writes several in one line (D215)."""
     if isinstance(value, list):
         return [x for v in value for x in link_items(v, False)]
     if isinstance(value, int) and not isinstance(value, bool):
@@ -91,20 +113,21 @@ class Context:
     since: str = "HEAD"  # the commit that is, as the user named it
     targets: frozenset[str] = frozenset()  # the paths of the adapters the manifest renders for
     paths: dict[str, Instance] = field(default_factory=dict)  # path_key(instance path) -> instance, for wikilinks
-    numbers: dict[str, list[Instance]] = field(default_factory=dict)  # number(instance id) -> the instances that carry it
+    numbers: dict[str, list[tuple[Number, Instance]]] = field(default_factory=dict)  # the digits of number(instance id) -> the instances that carry them
     elsewhere: Callable[[str, str], Outside | None] | None = None  # for a type and a link to one: the thing in another system (heard.Heard.meant)
+    one: bool = False  # the change is one commit, or is about to be
 
     @classmethod
-    def of(cls, kinds: dict[str, Kind], instances: Iterable[Instance], discriminator: str, before: Mapping[str, Answer[Item]] | None = None, since: str = "HEAD", targets: Iterable[str] = (), elsewhere: Callable[[str, str], Outside | None] | None = None) -> Context:
+    def of(cls, kinds: dict[str, Kind], instances: Iterable[Instance], discriminator: str, before: Mapping[str, Answer[Item]] | None = None, since: str = "HEAD", targets: Iterable[str] = (), elsewhere: Callable[[str, str], Outside | None] | None = None, one: bool = False) -> Context:
         index: dict[str, dict[str, Instance]] = {}
         paths: dict[str, Instance] = {}
-        numbers: dict[str, list[Instance]] = {}
+        numbers: dict[str, list[tuple[Number, Instance]]] = {}
         for inst in instances:
             index.setdefault(inst.kind, {}).setdefault(key(inst.id), inst)
             paths.setdefault(path_key(inst.path), inst)
             if (n := number(inst.id)) is not None:
-                numbers.setdefault(n, []).append(inst)
-        return cls(kinds, index, discriminator, before or {}, since, frozenset(targets), paths, numbers, elsewhere)
+                numbers.setdefault(n.digits, []).append((n, inst))
+        return cls(kinds, index, discriminator, before or {}, since, frozenset(targets), paths, numbers, elsewhere, one)
 
     def was(self, path: str) -> Answer[Item]:
         """What a file said before the change. Not known when git holds no commit, or nobody asked."""
@@ -117,26 +140,30 @@ class Context:
     def resolve(self, target: str, ident: str, source: str | None = None) -> Instance | None:
         """The instance named `ident` whose kind is `target` or extends it. `source` is the path of
         the file that holds the link, which a markdown link is relative to. A number names the one
-        file of the kind that carries it: `7` is `paper-7`. Two that carry it, or a link that says no
-        kind, name none (D215).
+        file of the kind that carries it: `7` is `paper-7`, and `ADR-7` is `0007-tides` (D234). Two that
+        carry it, or a link that says no kind, name none (D215).
 
         An instance of a kind that failed to load matches any target: its kind's own violation
-        already fails the run, and a cascade of unresolved links would only hide it.
+        already fails the run, and a cascade of unresolved links would only hide it. A link that a file's
+        own path gives (Rooted) names the file there and no other of its name.
         """
-        path = link_path(ident, source)
+        path = ident if isinstance(ident, Rooted) else link_path(ident, source)
         if path is not None:  # the file at that path, or its folder's index, then by name as any link (D134)
             inst = self.at(path)
             if inst is not None:
                 kind = self.kinds.get(inst.kind)
                 return inst if kind is None or kind.is_a(target) else None
+            if isinstance(ident, Rooted):
+                return None
             ident = path.rsplit("/", 1)[-1]
         k = key(ident)
         for kind_name, by_key in self.index.items():
             kind = self.kinds.get(kind_name)
             if k in by_key and (kind is None or kind.is_a(target)):
                 return by_key[k]
-        if target != ANY_KIND and k.isdecimal():
-            found = [i for i in self.numbers.get(k.lstrip("0") or "0", ()) if (kind := self.kinds.get(i.kind)) is None or kind.is_a(target)]
+        n = asked(ident)
+        if target != ANY_KIND and n is not None:
+            found = [i for own, i in self.numbers.get(n.digits, ()) if n.names(own) and ((kind := self.kinds.get(i.kind)) is None or kind.is_a(target))]
             return found[0] if len(found) == 1 else None
         it = self.elsewhere(target, ident) if self.elsewhere and "://" in ident else None
         inst = self.paths.get(path_key(it.path)) if it else None
@@ -210,6 +237,8 @@ def _where(f: Field) -> str:
         return f"frontmatter key `{f.name}`"
     if f.source is Source.BODY:
         return f"a body line matching `{f.pattern}`"
+    if f.source is Source.PATH:
+        return f"a path that `{f.pattern}` reads"
     return f"a table under `## {f.pattern}`"
 
 
@@ -508,7 +537,7 @@ def _link_values(inst: Instance, kind: Kind) -> Iterator[tuple[Field, str]]:
 def link_unresolved(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
     """A link to a thing in another system fails only for what that system said, and not for what nobody has asked about."""
     for f, v in _link_values(inst, kind):
-        if ctx.resolve(f.target, v, inst.path) is None:
+        if ctx.resolve(f.target, v, inst.path) is None and (f.source is not Source.PATH or f.required):  # its path alone claims no file
             it = ctx.elsewhere(f.target, v) if ctx.elsewhere else None
             other = ctx.at(path) if (path := link_path(v, inst.path)) is not None else ctx.paths.get(path_key(it.path)) if it else None
             if it and (it.told.gone or not it.told.at):
@@ -557,21 +586,23 @@ def _state_before(text: str, kind: Kind) -> str | None:
 
 
 def status_transition(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
-    """A file's status may change only along a chain of the lifecycle's moves.
+    """A file's status changes along the lifecycle's moves, one in each commit.
 
-    The check sees two versions, not the edits between them, so it refuses exactly the changes
-    no chain of moves explains. Its verdict is the same whether the base is one commit back or
-    twenty. A new file, or one that held no known state before, has nothing to compare.
+    Two points further apart, such as the ends of a branch, may have a chain of moves between them, so
+    with `--base` the rule refuses only what no chain explains. So does a commit that takes in a branch.
+    A new file, or one that held no known state before, has nothing to compare.
     """
     life, text = kind.lifecycle, ctx.was(inst.path).text
     if life is None or text is None:
         return
     now, before = inst.fields.get(life.field), _state_before(text, kind)
-    if before is None or now == before or now not in kind.field(life.field).values or now in life.reachable(before):
+    if before is None or now == before or now not in kind.field(life.field).values or now in (life.next(before) if ctx.one else life.reachable(before)):
         return
-    onward = life.next(before)
-    hint = f"set `{life.field}` back to `{before}`" + (f", or move it to {' or '.join(f'`{s}`' for s in onward)}" if onward else f"; `{before}` is final")
-    yield Violation(inst.path, "status-transition", f"`{life.field}` changed from `{before}` to `{now}` since {ctx.since}, and no move in the {kind.name} lifecycle leads there", hint)
+    onward, chain = life.next(before), life.path(before, now)
+    hint = (f"set `{life.field}` to `{chain[0]}` first, and commit that" if chain
+            else f"set `{life.field}` back to `{before}`" + (f", or move it to {' or '.join(f'`{s}`' for s in onward)}" if onward else f"; `{before}` is final"))
+    why = f"a commit makes one move of the {kind.name} lifecycle" if chain else f"no move in the {kind.name} lifecycle leads there"
+    yield Violation(inst.path, "status-transition", f"`{life.field}` changed from `{before}` to `{now}` since {ctx.since}, and {why}", hint)
 
 
 APPROVAL = ("approved-by", "approved-on")

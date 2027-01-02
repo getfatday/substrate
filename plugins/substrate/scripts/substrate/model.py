@@ -7,7 +7,9 @@ same validator as any host document.
 from __future__ import annotations
 
 import enum
+import functools
 import re
+from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -76,6 +78,7 @@ class Source(enum.Enum):
     FRONTMATTER = "frontmatter"  # the frontmatter key named like the field
     BODY = "body"  # a regex over the prose body; group 1, or the whole match, is the value
     TABLE = "table"  # the first table under an H2 heading
+    PATH = "path"  # the file's own path: pattern says which path it gives, such as `docs/{lang}/{page} -> docs/en/{page}`
     COLUMN = "column"  # a column of a tsv kind's file, named like the field; pattern, when given, is a regex each cell must match
 
 
@@ -139,6 +142,7 @@ class OpPosition(enum.Enum):
 ANY = "*"  # a hook's `from` that matches every state
 READS = ("store", "list", "get", "validate")  # the routes every kind's skill has beside its operations (kindskill.py)
 PLACEHOLDER = re.compile(r"\{([^{}]*)\}")  # a `{field}` in a placement path
+DEPENDS_ON = "depends-on"  # the link that a file is written from what it names, so a change follows it with no mark
 # The fields every kind takes without declaring them, and each one's type. The scanners and lint
 # that set them read them on any kind; a kind that declares one of these names keeps its own field.
 RESERVED = {
@@ -147,7 +151,7 @@ RESERVED = {
     "superseded-by": "link",  # the file that replaces this one
     "supersedes-propagated": "bool",  # the back-link to the replaced file is written
     "contradiction-with": "links",  # files that state the opposite, one link or a list
-    "depends-on": "links",  # files this one is written from: `check` notes a change to one (behind.py)
+    DEPENDS_ON: "links",  # files this one is written from: `check` notes a change to one (behind.py), and `changed` passes it along
     "checked-at": "string",  # the commit those files were at when this one was last found to still hold
 }
 # The operations define writes for every kind, and the one it adds for a kind with a lifecycle.
@@ -174,6 +178,23 @@ def fill(path: str, values: dict[str, object]) -> str:
     return PLACEHOLDER.sub(lambda m: str(values[m.group(1)]), path)
 
 
+class Rooted(str):
+    """A link that names the file at this path from the root, and no other."""
+
+
+@functools.cache
+def paired(pattern: str) -> tuple[re.Pattern[str], tuple[str, ...], str]:
+    """`docs/{lang}/{page} -> docs/en/{page}` as what reads a file's path, the names it reads, and the path they fill. A name
+    takes as little of the path as fits. Raises ValueError for a pattern that says no such pair."""
+    own, arrow, other = pattern.partition(" -> ")
+    names = placeholders(own)
+    if not (own.strip() and arrow and other.strip()):
+        raise ValueError(f"`{pattern}` is no pair of paths; write one such as `docs/{{lang}}/{{page}} -> docs/en/{{page}}`")
+    if len(set(names)) != len(names) or not set(placeholders(other)) <= set(names):
+        raise ValueError(f"`{pattern}` must read each name once, and fill only names it read")
+    return re.compile("".join("(.+?)" if i % 2 else re.escape(part) for i, part in enumerate(PLACEHOLDER.split(own.strip())))), names, other.strip()
+
+
 # Field types whose value holds many items, and the types a body pattern can produce.
 MANY = frozenset({FieldType.LIST, FieldType.LINKS, FieldType.RECORD})
 BODY_TYPES = frozenset({FieldType.STRING, FieldType.ENUM, FieldType.DATE, FieldType.LINK, FieldType.LIST, FieldType.LINKS})
@@ -186,10 +207,11 @@ class Field:
     type: FieldType
     required: bool = False
     source: Source = Source.FRONTMATTER
-    pattern: str = ""  # BODY: the regex. TABLE: the H2 heading. COLUMN: a regex each cell must match, or empty. FRONTMATTER: empty.
+    pattern: str = ""  # BODY: the regex. TABLE: the H2 heading. COLUMN: a regex each cell must match, or empty. PATH: see paired(). FRONTMATTER: empty.
     target: str = ""  # LINK and LINKS: the kind each value must name an instance of.
     values: tuple[str, ...] = ()  # ENUM: the allowed values.
     default: object = None
+    follows: bool = False  # LINK and LINKS: a change to what it names is passed along to the file that holds it (changed.py).
 
     def __post_init__(self) -> None:
         if self.source is Source.COLUMN and self.type not in COLUMN_TYPES:
@@ -197,12 +219,21 @@ class Field:
         linked = self.type in (FieldType.LINK, FieldType.LINKS)
         if linked != bool(self.target):
             raise ValueError(f"field `{self.name}`: a target kind is required for link and links, and only for them")
+        if self.follows and not linked:
+            raise ValueError(f"field `{self.name}`: only a link or links can say that its file follows what it names")
         if (self.type is FieldType.ENUM) != bool(self.values):
             raise ValueError(f"field `{self.name}`: values are required for enum, and only for it")
         if (self.source is Source.TABLE) != (self.type is FieldType.RECORD):
             raise ValueError(f"field `{self.name}`: a record comes from a table, and a table gives a record")
         if self.source is not Source.COLUMN and (self.source is Source.FRONTMATTER) == bool(self.pattern):
-            raise ValueError(f"field `{self.name}`: a pattern is required for body and table sources, and only for them")
+            raise ValueError(f"field `{self.name}`: a pattern is required for body, table and path sources, and only for them")
+        if self.source is Source.PATH:
+            if self.type is not FieldType.LINK:
+                raise ValueError(f"field `{self.name}`: a file's path gives one link, not a {self.type.value}")
+            try:
+                paired(self.pattern)
+            except ValueError as e:
+                raise ValueError(f"field `{self.name}`: {e}") from None
         if self.source in (Source.BODY, Source.COLUMN) and self.pattern:
             if self.source is Source.BODY and self.type not in BODY_TYPES:
                 raise ValueError(f"field `{self.name}`: a body pattern cannot produce a {self.type.value}")
@@ -210,6 +241,13 @@ class Field:
                 re.compile(self.pattern)
             except re.error as e:
                 raise ValueError(f"field `{self.name}`: pattern does not compile: {e}") from None
+
+    def given(self, path: str) -> Rooted | None:
+        """The file that the one at `path` is paired with, for a PATH field. None when the pattern does not read the path, or gives it back."""
+        read, names, other = paired(self.pattern)
+        m = read.fullmatch(path)
+        found = fill(other, dict(zip(names, m.groups()))) if m else path
+        return None if found == path else Rooted(found)
 
 
 @dataclass(frozen=True)
@@ -233,6 +271,7 @@ class Relationship:
     field: str
     target: str
     cardinality: Cardinality
+    follows: bool = False  # a change to what it names is passed along: its type marks it, or it is DEPENDS_ON
 
 
 @dataclass(frozen=True)
@@ -375,6 +414,17 @@ class Lifecycle:
         """The states one move from `state` leads to."""
         return tuple(to for frm, to in self.moves if frm == state)
 
+    def path(self, start: str, goal: str) -> list[str]:
+        """The states after `start` on a shortest chain of moves to `goal`, or [] when none leads there."""
+        seen, todo = {start: [start]}, deque([start])
+        while todo:
+            state = todo.popleft()
+            for to in self.next(state):
+                if to not in seen:
+                    seen[to] = seen[state] + [to]
+                    todo.append(to)
+        return seen.get(goal, [start])[1:]
+
     def reachable(self, state: str | None) -> frozenset[str]:
         """Every state one or more moves from `state` lead to. None is a new instance."""
         seen: set[str] = set()
@@ -495,7 +545,7 @@ class Kind:
     @property
     def relationships(self) -> tuple[Relationship, ...]:
         """The links the kind declares: each link field, the kind it names, one or many."""
-        return tuple(Relationship(f.name, f.target, Cardinality.ONE if f.type is FieldType.LINK else Cardinality.MANY) for f in self.links)
+        return tuple(Relationship(f.name, f.target, Cardinality.ONE if f.type is FieldType.LINK else Cardinality.MANY, f.follows or f.name == DEPENDS_ON) for f in self.links)
 
     @property
     def facets(self) -> tuple[Section, ...]:

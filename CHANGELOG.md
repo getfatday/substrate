@@ -2,6 +2,18 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:setup` in a repository that uses Substrate to bring its files up to date.
 
+## 0.26.0
+
+### Breaking changes
+
+- **A link of yours can pass a change along, whatever you call it.** Mark it in its type with `"follows": true`, such as the `requires` field of a proposal. When a file changes, `changed` and the commit then name each file that links to it that way, and say to read it again. `depends-on` still does this by its name. `/substrate:define` asks about the mark, and `/substrate:map` proposes it when a page of your repository says that the field names what a file depends on. Strike it with `"follows": false`.
+- **A translation or a template can follow its original without a word in its frontmatter.** Its type gives the pair of paths, such as `"path": "docs/{lang}/{page} -> docs/en/{page}"`.
+- **A link can be a number with its word, such as `ADR-7` for `0007-tides.md`.** It worked for the bare `7` before. `map` now sees such fields as links too.
+- **A commit makes one move of a file's status.** A commit that took a proposal straight from Draft to Final used to pass when the steps between were allowed. Now it is refused, and the message names the step to commit first. A merge and `check --base` still take several moves.
+- **`changed` and `parts` see dead links in markdown files with no type.** They tell you, and no commit is refused for one.
+- **Fewer wrong guesses about names.** `changed` no longer says that a file "may still mean it by" a common word such as `LICENSE`, and leaves out the files Substrate wrote.
+- **`map` leaves out a status move it saw only once in your history, and says how many it left out.** A type it writes now shows an example from one of your files for each section.
+
 ## 0.25.0
 
 ### New

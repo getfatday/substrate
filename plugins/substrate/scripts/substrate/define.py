@@ -23,7 +23,7 @@ earlier one:
                                                        document-plugin folder did (D135)",
       "naming": "Optional: how to name a new file.",
       "triggers": ["Optional: words or phrases a request names one file by, such as requirements document"],
-      "fields": [{"name", "type", "required"?, "values"?, "target"?, "pattern"?, "about"?}, ...],
+      "fields": [{"name", "type", "required"?, "values"?, "target"?, "follows"?, "pattern"?, "path"?, "about"?}, ...],
       "sections": [{"heading", "required"?, "about"?, "file"?, "kind"?}, ...],   file and kind: a facet
       "lifecycle": {"field"?: "status", "start": [...], "moves": [{"from", "to", "when"?}, ...]},
       "hooks": [{"from", "to", "hook", "does"?, "skill"?, "message"?}, ...],     on lifecycle moves
@@ -44,8 +44,15 @@ earlier one:
     }
 
 A field's type is string, enum, date, number, bool, link, links, list or mapping, read from frontmatter.
-A link may give a file's number alone, `7` for `paper-7`, when one file of its target has it, and links takes `7, 12`.
+A link may give a file's number alone, `7` for `paper-7`, or after a word in capitals, `ADR-7` for `0007-tides`, when one
+file of its target has it, and links takes `7, ADR-12`.
 A mapping field takes a list of mappings too.
+On a link, `"follows": true` says that a change to the file it names is passed along to the file that holds it: `changed` and
+a commit name that file as one to read again. A link named `depends-on` says so by its name, and a file that holds one is
+written from what it names, so `check` also keeps saying that it is behind until someone settles it (behind.py).
+A link that no file can hold, as in a translation, is read from the file's own path instead: `"path": "docs/{lang}/{page} ->
+docs/en/{page}"` pairs `docs/de/use/keys.md` with `docs/en/use/keys.md`. Each `{name}` takes as little of the path as fits.
+With `required`, `check` refuses a file whose path gives no file that is there.
 A markdown kind's field with a `pattern` is read from the body instead: the regex runs over each line
 outside code fences, and its first group is the value, such as a `Plan:` line's link (D152).
 A tsv kind's fields are its columns instead, in order, each a string, enum, date, number or bool, and
@@ -101,11 +108,11 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import behind, bind, changed, index, kindskill, parse, provenance, validate
+from . import bind, changed, index, kindskill, parse, provenance, validate
 from .children import child_glob, globs as child_globs
 from .cli import Report, check
 from .harness import RenderError
-from .model import ANY_KIND, BUILTIN, BUILTIN_COMMANDS, LIBRARY_KINDS as SHIPPED_KINDS, Child, Collection, Field, FieldType, Format, Hook, HookKind, Kind, Lifecycle, Manifest, Mode, Phase, Scoped, Section, Source, TEXT_KINDS, WRITER, folder_index, placeholders
+from .model import ANY_KIND, BUILTIN, BUILTIN_COMMANDS, DEPENDS_ON, LIBRARY_KINDS as SHIPPED_KINDS, Child, Collection, Field, FieldType, Format, Hook, HookKind, Kind, Lifecycle, Manifest, Mode, Phase, Scoped, Section, Source, TEXT_KINDS, WRITER, folder_index, placeholders
 from .provenance import Provenance, StampError, Tier
 
 SUBSTRATE = Path(__file__).resolve().parents[2]
@@ -323,7 +330,7 @@ def parse_answers(data: object, manifest: Manifest, reserve: bool = True, hosted
     fields, field_notes, warnings = [], {}, []
     for i, row in enumerate(top.get("fields", [])):
         where = f"fields[{i}]"
-        f = _take(row, where, {"name": str, "type": str, "required": bool, "values": list, "target": str, "pattern": str, "about": str}, ("name", "type"))
+        f = _take(row, where, {"name": str, "type": str, "required": bool, "values": list, "target": str, "follows": bool, "pattern": str, "path": str, "about": str}, ("name", "type"))
         key = parse.KEY.fullmatch(f"{f['name']}:")
         if key is None or f["name"] in parse.RESERVED:
             raise DefineError(f"{where}.name `{f['name']}` is not a frontmatter key this host can use")
@@ -341,9 +348,14 @@ def parse_answers(data: object, manifest: Manifest, reserve: bool = True, hosted
         values = _strs(f["values"], f"{where}.values") if "values" in f else ()
         if any("," in v for v in values):
             raise DefineError(f"{where}.values cannot hold a comma")
-        source = Source.COLUMN if format is Format.TSV else Source.BODY if "pattern" in f else Source.FRONTMATTER
+        if "path" in f and "pattern" in f:
+            raise DefineError(f"{where}: `path` and `pattern` both say where the value comes from; keep one")
+        if "path" in f and format is Format.TSV:
+            raise DefineError(f"{where}: a tsv kind's fields are its columns, so none is read from a file's path")
+        held = next((k for k in ("path", "pattern") if k in f), "")
+        source = Source.COLUMN if format is Format.TSV else Source.PATH if held == "path" else Source.BODY if held else Source.FRONTMATTER
         try:
-            fields.append(Field(f["name"], type_, f.get("required", False), source, _line(f["pattern"], f"{where}.pattern") if "pattern" in f else "", target=target, values=values))
+            fields.append(Field(f["name"], type_, f.get("required", False), source, _line(f[held], f"{where}.{held}") if held else "", target=target, values=values, follows=f.get("follows", False)))
         except ValueError as e:
             raise DefineError(f"{where}: {e}") from None
         if "about" in f:
@@ -441,7 +453,7 @@ def parse_answers(data: object, manifest: Manifest, reserve: bool = True, hosted
             raise DefineError(str(e)) from None
     if "sets-off" in top:
         if top["sets-off"] != "nothing":
-            raise DefineError('sets-off takes "nothing" alone; what does follow goes in `hooks`, in a `depends-on` link of the kind written from this one, or in the logic file')
+            raise DefineError('sets-off takes "nothing" alone; what does follow goes in `hooks`, in a link of another kind that says `"follows": true` or is named `depends-on`, or in the logic file')
         if any(h.hook is not HookKind.GUARD for h in hooks):
             raise DefineError('sets-off is "nothing", and `hooks` says what a move sets off; keep one')
     scoped = []
@@ -538,7 +550,7 @@ def render_kind(a: Answers) -> str:
     k = a.kind
     labels = {f: label for f, _, label, _ in kindskill.OPERATIONS}
     ops = [(labels[f], f) for f in kindskill.operations(k)]
-    fields = [(f.name, f.type.value, "yes" if f.required else "no", f.source.value if f.source is Source.BODY else "", f.pattern, f.target, ", ".join(f.values)) for f in k.fields]
+    fields = [(f.name, f.type.value, "yes" if f.required else "no", f.source.value if f.source in (Source.BODY, Source.PATH) else "", f.pattern, f.target, ", ".join(f.values), "yes" if f.follows else "") for f in k.fields]
     head = ["---", f"name: {k.name}"] + ([f"extends: {k.extends}"] if k.extends else []) + ([f"display: {_scalar(k.display)}"] if k.display else []) + [f"description: {json.dumps(k.description, ensure_ascii=False)}"] + ([f"why: {json.dumps(k.why, ensure_ascii=False)}"] if k.why else [])
     if k.lifecycle and k.lifecycle.field != "status":
         head.append(f"status-field: {k.lifecycle.field}")
@@ -563,9 +575,9 @@ def render_kind(a: Answers) -> str:
         body[-1 - len(ops):] = [f"It extends `{k.extends}`: it keeps every check and every step of `{k.extends}`, and adds what this file says. To work on one, read `{k.extends}`'s operations, beside its kind file."]
     if k.fields:
         if k.format is Format.TSV:
-            body += ["", "## Fields", "", "Each row is a column of the file, in order, and the file's first row names them exactly.", "", *_table(("name", "type", "required", "source", "pattern", "target", "values"), fields, 3)]
+            body += ["", "## Fields", "", "Each row is a column of the file, in order, and the file's first row names them exactly.", "", *_table(("name", "type", "required", "source", "pattern", "target", "values", "follows"), fields, 3)]
         else:
-            body += ["", "## Fields", "", *_table(("name", "type", "required", "source", "pattern", "target", "values"), fields, 3)]
+            body += ["", "## Fields", "", *_table(("name", "type", "required", "source", "pattern", "target", "values", "follows"), fields, 3)]
     if k.sections:
         body += ["", "## Sections", "", *_table(("heading", "required", "file", "kind"), [(s.heading, "yes" if s.required else "no", s.file, s.kind) for s in k.sections], 2)]
     if k.lifecycle:
@@ -691,7 +703,7 @@ def render_create(a: Answers) -> str:
             lines += ["", *("   " + line if line else "" for line in template), ""]
     if k.fields:
         tsv = k.format is Format.TSV
-        rows = [(f.name, "yes" if f.required else "no", _shape(f) + (f", matching `{f.pattern}`" if f.pattern else ""), _holds(f, a)) for f in k.fields]
+        rows = [(f.name, "yes" if f.required else "no", _shape(f) + (f", which the file's own path gives: `{f.pattern}`. Write no `{f.name}`" if f.source is Source.PATH else f", matching `{f.pattern}`" if f.pattern else ""), _holds(f, a)) for f in k.fields]
         lines += ["", "## Columns" if tsv else "## Fields", "", *_table(("column" if tsv else "field", "required", "value", "holds"), rows, 3)]
     if k.sections:
         rows = [(s.heading, "yes" if s.required else "no", a.section_notes.get(s.heading, "")) for s in k.sections]
@@ -724,7 +736,7 @@ def render_edit(a: Answers) -> str:
     if "steps-kept" in k.rules:
         steps.append("Keep every `## PR <id>` section once the plan is approved. Let `python3 .substrate/substrate plan` write the `Held by:`, `Left:` and `Landed:` lines, and write `Dropped: \"<the owner's words>\"` by hand when the owner takes a PR out.")
     for f in k.fields:
-        if f.target:
+        if f.target and f.source is not Source.PATH:
             target = "file of any kind" if f.target == ANY_KIND else f.target
             if f.source is Source.BODY:
                 if "\\[" not in f.pattern:  # a name in a sentence, not a Markdown link
@@ -765,7 +777,7 @@ def render_transition(a: Answers) -> str:
         f"1. Read the file's `{life.field}`.",
         f"2. Find the row from it to the {life.field} you want. If there is none, change nothing, and tell the user which moves the current {life.field} allows.",
         f"3. Change only the `{life.field}:` line, and what the row's `when` asks for.",
-        f"4. Run `{_check(a)}`. `status-transition` compares the file with the last commit, and refuses a {life.field} that no chain of rows reaches.",
+        f"4. Run `{_check(a)}`. `status-transition` compares the file with the last commit, and allows one row of the table. Commit that move before you make the next one.",
     ]
     return "\n".join(lines) + "\n"
 
@@ -1232,7 +1244,8 @@ def unsaid(names: list[str]) -> str:
     """The question `main` ends with about new kinds that nobody said this of."""
     each = " or ".join(f"a `{n}`" for n in names)
     return f"""What should a change to {each} set off? Nobody said. Ask, put the answer where it goes, and run this again:
-  - files written from it must be read again: a link field named `{behind.DEPENDS_ON}`, in the answers of their kind
+  - files that link to it must be read again: `"follows": true` on that link field, whatever it is called, in the answers of their kind. One named `{DEPENDS_ON}` needs no mark, and `check` keeps saying that a file is behind until someone settles it
+  - files that cannot name it, such as its translations, must be read again: the same, with `"path": "docs/{{lang}}/{{page}} -> docs/en/{{page}}"` on the link, which reads it from where the file sits
   - a move runs a skill, or somebody is told: an `action` or `notify` row in `hooks`
   - an edit runs a skill: a `document-updated` row under `## Subscriptions` in its logic file, when `type == {names[0]}`
   - nothing: `"sets-off": "nothing"`"""

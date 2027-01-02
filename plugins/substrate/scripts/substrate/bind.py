@@ -72,7 +72,7 @@ PARSE_HINTS = {
 }
 # Columns each definition table takes: (required, optional).
 COLUMNS = {
-    "Fields": (("name", "type"), ("required", "source", "pattern", "target", "values", "default")),
+    "Fields": (("name", "type"), ("required", "source", "pattern", "target", "values", "default", "follows")),
     "Sections": (("heading",), ("required", "file", "kind")),
     "One-off skills": (("skill", "why"), ()),
     "Lifecycle": (("from", "to"), ()),
@@ -145,12 +145,12 @@ def display(path: Path, root: Path) -> str:
 
 def instance(path: Path, root: Path, kind: Kind, doc: parse.Document) -> Instance:
     """Raises parse.TableError when a table the kind reads is malformed."""
-    prose = _unstamped(doc.prose, path)
+    prose, at = _unstamped(doc.prose, path), display(path, root)
     return Instance(
-        path=display(path, root),
+        path=at,
         file=path,
         kind=kind.name,
-        fields=parse.extract(kind.fields, doc),
+        fields=parse.extract(kind.fields, doc) | {f.name: given for f in kind.fields if f.source is Source.PATH and (given := f.given(at))},
         frontmatter=doc.frontmatter or {},
         sections=doc.sections,
         prose=prose,
@@ -313,13 +313,13 @@ def _field_from(row: dict[str, str], format: Format = Format.MARKDOWN) -> Field:
         source = Source(row.get("source") or (Source.COLUMN.value if format is Format.TSV else Source.FRONTMATTER.value))
     except ValueError:
         raise ValueError(f"field `{name}`: unknown source `{row['source']}`; use one of {', '.join(s.value for s in Source)}") from None
-    required = row.get("required", "")
-    if required not in FLAGS:
-        raise ValueError(f"field `{name}`: required is `{required}`; write yes or no")
+    for flag in ("required", "follows"):
+        if row.get(flag, "") not in FLAGS:
+            raise ValueError(f"field `{name}`: {flag} is `{row[flag]}`; write yes or no")
     target = row.get("target", "")  # may name a kind not defined yet (D5): a value then resolves to nothing
     values = tuple(v.strip() for v in row.get("values", "").split(",") if v.strip())
     default = parse.parse_frontmatter(f"d: {row['default']}")["d"] if row.get("default") else None
-    field = Field(name, type_, FLAGS[required], source, row.get("pattern", ""), target, values, default)
+    field = Field(name, type_, FLAGS[row.get("required", "")], source, row.get("pattern", ""), target, values, default, FLAGS[row.get("follows", "")])
     if default is not None and not validate.TYPE_CHECKS[type_](default, field):
         raise ValueError(f"field `{name}`: default {default!r} is not a {type_.value}")
     return field

@@ -19,7 +19,8 @@
 correct state worth saying such as a new kind with no file yet. It exits 1 when there is any
 violation, 0 when there is none, and 2 when it cannot run. A file that fell behind one it
 `depends-on` gets a note (behind.py). A status change is measured
-from the files at REV (default HEAD, skipped when the root has no git history). `--staged` checks
+from the files at REV (default HEAD, skipped when the root has no git history). Against HEAD it is one move of the type's life
+cycle, since a commit is one, and against any other REV a chain of moves. `--staged` checks
 the files as the index holds them, which is what the pre-commit hook runs, and ends a failing run
 with a line on stderr that counts the failing files the commit changes and those it does not.
 `--as KIND` checks each PATH against that kind alone, inside the root or outside it, whatever binds
@@ -52,7 +53,7 @@ import traceback
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
-from . import behind, bind, bring_in, changed, children, contradiction, enrich, githooks, guard, harness, heard, index, inherit, kindskill, parts, provenance, rendered, routes, steps, supersession, systems, validate
+from . import behind, bind, bring_in, changed, children, contradiction, enrich, git, githooks, guard, harness, heard, index, inherit, kindskill, parts, provenance, rendered, routes, steps, supersession, systems, validate
 from .git import Git, GitError
 from .model import ANY_KIND, BUILTIN, LIBRARY_KINDS, WORKFLOW_KINDS, Instance, Kind, Link, Manifest, Note, Violation
 
@@ -132,7 +133,7 @@ def check(root: Path, manifest_path: Path, paths: tuple[Path, ...] = (), base: s
     before = then.get(*(i.path for i in instances if kinds.get(i.kind) and kinds[i.kind].lifecycle))
     told = told or heard.of(root, manifest, kinds)
     outside = told.instances()
-    ctx = validate.Context.of({**BUILTIN, **kinds}, definitions + instances + targets + outside, manifest.discriminator, before, then.rev, [t.path for t in targets], told.meant)
+    ctx = validate.Context.of({**BUILTIN, **kinds}, definitions + instances + targets + outside, manifest.discriminator, before, then.rev, [t.path for t in targets], told.meant, one=not (base or git.joining(root)))
     wanted = [p.resolve() for p in paths] or [root]
 
     def under(file: str) -> bool:
@@ -200,7 +201,7 @@ def check_as(root: Path, manifest_path: Path, name: str, paths: tuple[Path, ...]
     others = [i for i in instances if i.file.resolve() not in files]
     before = Git(root).get(*(i.path for i in checked if kind.lifecycle and i.file.resolve().is_relative_to(root)))
     told = heard.of(root, manifest, kinds)
-    ctx = validate.Context.of({**BUILTIN, **kinds}, definitions + others + targets + checked + told.instances(), manifest.discriminator, before, targets=[t.path for t in targets], elsewhere=told.meant)
+    ctx = validate.Context.of({**BUILTIN, **kinds}, definitions + others + targets + checked + told.instances(), manifest.discriminator, before, targets=[t.path for t in targets], elsewhere=told.meant, one=not git.joining(root))
     return Report(tuple(sorted(violations + validate.validate(checked, ctx))), tuple(checked), (), manifest, kinds)
 
 

@@ -13,6 +13,10 @@ and so brings it up to date, but it is no change to what `b` says, so `c` is up 
 The renames git sees are followed on both sides, and moving a file is no change to it. A shallow
 clone may not hold the commit that last changed a file, and says so rather than call it up to date.
 A squash hides its branch: a file changed there counts as changed after everything on the target.
+
+Only `depends-on` leaves a file behind, since it says that the file is written from the other. A link of another name that
+its type marks `follows` is passed along once, by `changed`, and nothing is said of it here later. With each such link
+read here, one repository of 354 files had 579 notes on 273 of them at every check (D231).
 """
 from __future__ import annotations
 
@@ -25,10 +29,10 @@ from pathlib import Path
 from . import events, git
 from .files import Files
 from .lint import values
-from .model import ANY_KIND, FieldType, Instance, Note
+from .model import ANY_KIND, DEPENDS_ON, FieldType, Instance, Note
 from .validate import Context, link_items, path_key
 
-DEPENDS_ON, CHECKED_AT = "depends-on", "checked-at"
+CHECKED_AT = "checked-at"
 SHORT = 10  # characters of a commit id that a note shows
 CHECKED = re.compile(rf"^{CHECKED_AT}:.*\n", re.M)
 

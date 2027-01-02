@@ -94,6 +94,11 @@ def shallow(root: Path) -> frozenset[str]:
     return frozenset(file.read_text(encoding="utf-8").split()) if file.is_file() else frozenset()
 
 
+def joining(root: Path) -> bool:
+    """Whether the next commit takes in another branch, by a merge or as one squashed commit, and so many commits' changes."""
+    return any((root / file).is_file() for file in line(root, "rev-parse", "--git-path", "MERGE_HEAD", "--git-path", "SQUASH_MSG", refused="").split("\n"))
+
+
 def blobs(root: Path, specs: Sequence[str]) -> list[tuple[str, str] | None]:
     """The id and the text of each `REV:PATH`, and None where there is no such file. `REV:./PATH` starts at `root`."""
     asked = [s for s in specs if "\n" not in s]

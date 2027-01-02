@@ -13,7 +13,7 @@ field or in the moves of a status, in the shape of define's answers. Rows bind a
 Collections do: a file belongs to the first row whose glob matches it. Two rows with one name
 are one kind with two globs. `show` derives everything else from the host's files: each row's
 files, the fields and sections a new kind would declare, the states, moves and links it reads from
-the files and git history (infer.py), and every violation `check` would report once the kinds exist. It writes that view to `.substrate/proposals.md`, so the
+the files and git history, and which links a change is passed along (infer.py), and every violation `check` would report once the kinds exist. It writes that view to `.substrate/proposals.md`, so the
 confirmation step can be read in full.
 
 Each step runs in a host that setup.py has set up, and names setup in any other, so it never
@@ -30,15 +30,19 @@ import argparse
 import collections
 import dataclasses
 import datetime
+import functools
 import hashlib
 import json
+import re
 import sys
+import textwrap
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import bind, define, heard, index, infer, map_probe, parse, provenance, validate
 from .files import Files, ignored
-from .model import ANY_KIND, BUILTIN, Collection, Field, FieldType, Instance, Kind, Manifest, Violation
+from .model import ANY_KIND, BUILTIN, DEPENDS_ON, Collection, Field, FieldType, Instance, Kind, Manifest, Source, Violation
 
 SUBSTRATE = Path(__file__).resolve().parents[2]
 LIBRARY = SUBSTRATE / "library" / "kinds"
@@ -49,6 +53,7 @@ DISCRIMINATOR = "type"  # a starter manifest's discriminator
 CORE_SHARE = map_probe.CORE_SHARE  # required keys need frontmatter in this share of the files
 EXAMPLES = 3
 SHOWN = 2  # examples per row in the printed table
+LONGEST = 160  # characters of a section that its example shows
 MOST = 6  # states, starts or moves named on one line of the printed table; the view has them all
 
 
@@ -246,6 +251,7 @@ class Evidence:
     now: collections.Counter[str]  # value -> how many files hold it
     past: infer.Seen | None = None  # for the status field
     near: str = ""  # what the owner may want to know of a field left as text
+    relied: tuple[str, str] | None = None  # where the host says that a file depends on what it names here, and how
 
 
 @dataclass(frozen=True)
@@ -335,7 +341,7 @@ def _status(rows: list[Row], docs: dict[str, parse.Document | Instance | None]) 
     return own.get("field", infer.STATUS[0]) if own else infer.status_field(k for d in docs.values() if d for k, v in (d.frontmatter or {}).items() if isinstance(v, str))
 
 
-def derive(name: str, rows: list[Row], docs: dict[str, parse.Document | Instance | None], discriminator: str, past: dict[str, infer.Trace], ctx: validate.Context) -> tuple[dict, dict[str, Evidence]]:
+def derive(name: str, rows: list[Row], docs: dict[str, parse.Document | Instance | None], discriminator: str, past: dict[str, infer.Trace], ctx: validate.Context, relied: Callable[[str], tuple[str, str] | None]) -> tuple[dict, dict[str, Evidence]]:
     """define's answers for a new kind, from the files it binds and the owner's overrides, and what each
     field's values showed.
 
@@ -344,7 +350,8 @@ def derive(name: str, rows: list[Row], docs: dict[str, parse.Document | Instance
     file a link may name. A key is required when every file with frontmatter has it, and at least
     CORE_SHARE of the files have frontmatter, as map_probe's required-key core is. A section is
     required when every readable file has it. A status has a lifecycle when it is required and git
-    history shows a move. A key that holds a number in some files and text in others is text.
+    history shows a move. A key that holds a number in some files and text in others is text. A link follows
+    what it names when `relied` finds where the host says that its files depend on that.
     """
     readable = [d for d in docs.values() if d is not None]
     with_fm = {p: d.frontmatter for p, d in docs.items() if d is not None and d.frontmatter}
@@ -352,7 +359,7 @@ def derive(name: str, rows: list[Row], docs: dict[str, parse.Document | Instance
     filled: collections.Counter[str] = collections.Counter()  # files that give it a value
     types: dict[str, collections.Counter[str]] = collections.defaultdict(collections.Counter)
     texts: dict[str, list[tuple[str, str]]] = collections.defaultdict(list)  # each text a key holds, with its file
-    numbers: dict[str, list[tuple[str, str]]] = collections.defaultdict(list)  # each number a key holds, `7, 12` as two
+    parts: dict[str, list[tuple[str, str]]] = collections.defaultdict(list)  # the same, with `7, ADR-12` as two
     named = {str(fm[discriminator]) for fm in with_fm.values() if discriminator in fm}
     own_key = len(named) > 1 and not named & {*BUILTIN, *ctx.kinds}  # several values that name no kind: the files' own field, not a typo
     for path, fm in with_fm.items():
@@ -364,7 +371,7 @@ def derive(name: str, rows: list[Row], docs: dict[str, parse.Document | Instance
             filled[key] += not empty
             types[key][_type_of(value)] += not empty  # an empty value still names a type, for a key never filled
             texts[key] += [(path, v) for v in (value if isinstance(value, list) else [value]) if isinstance(v, str) and v]
-            numbers[key] += [(path, v) for v in validate.link_items(value) if v.isdecimal()]
+            parts[key] += [(path, v) for v in validate.link_items(value) if v]
     core = {k for k, n in filled.items() if n == len(with_fm)} if with_fm and len(with_fm) >= CORE_SHARE * len(docs) else set()
     own = next((r for r in rows if r.required is not None), None)
     given = {f["name"]: f for r in reversed(rows) for f in r.fields}
@@ -377,10 +384,10 @@ def derive(name: str, rows: list[Row], docs: dict[str, parse.Document | Instance
         if type_ == "number" and types[key]["string"]:
             type_ = "string"
         seen = infer.seen(dict(texts[key]), past) if key == status and type_ == "string" else None
-        if seen is None and type_ in ("string", "list") and numbers[key] and all(validate.NUMBERS.fullmatch(v.strip()) for _, v in texts[key]):
-            texts[key] = numbers[key]  # `7` in one file and `7, 12` in the next: each number may name a file
+        if seen is None and type_ in ("string", "list") and any(validate.asked(v) for _, v in parts[key]):
+            texts[key] = parts[key]  # `7` in one file and `7, 12` in the next: each number may name a file
         now, fix = collections.Counter(v for _, v in texts[key]), given.get(key, {})
-        f, near = ({}, "") if "type" in fix else infer.guess(texts[key], type_, seen, ctx)
+        f, near, nearly = ({}, "", None) if "type" in fix else infer.guess(texts[key], type_, seen, ctx)
         if life and seen and "type" not in fix:
             f = {"type": "enum", "values": infer.states(now, seen)}
         f |= fix
@@ -388,7 +395,10 @@ def derive(name: str, rows: list[Row], docs: dict[str, parse.Document | Instance
             f["values"] = list(dict.fromkeys([*f.get("values", []), *life["start"], *(s for m in life.get("moves", []) for s in (m["from"], m["to"]))]))
         if seen and life is None and key in required and f["type"] == "enum":
             held = infer.lifecycle(key, f.get("values", []), seen)
-        evidence[key] = Evidence(now, seen, near)
+        why = relied(key) if f.get("target") or nearly else None
+        if why and f.get("target") and key != DEPENDS_ON:
+            f.setdefault("follows", True)
+        evidence[key] = Evidence(now, seen, near, why)
         fields.append({"name": key, **f, "required": key in required, "about": f.get("about", f"In {counts[key]} of {len(docs)} files.")})
     sections = None
     own = next((r for r in rows if r.sections is not None), None)
@@ -399,10 +409,25 @@ def derive(name: str, rows: list[Row], docs: dict[str, parse.Document | Instance
         sections = [s for s in readable[0].sections if s in shared and _kept(s)]
     answers = {"name": name, "description": rows[0].description, "files": [r.glob for r in rows], "index": False, "fields": fields}  # a folder that had no index.md gets none, and one it had is a file like the others (D214)
     if sections:
-        answers["sections"] = [{"heading": s, "required": True, "about": f"In every {name} file the map read."} for s in dict.fromkeys(sections)]
+        answers["sections"] = [{"heading": s, "required": True, **_example(s, docs)} for s in dict.fromkeys(sections)]
     if held:
         answers["lifecycle"] = held
     return answers, evidence
+
+
+def _example(heading: str, docs: dict[str, parse.Document | Instance | None]) -> dict[str, str]:
+    """How one of the files opens this section, as its `about`: the one of middle length, since the first file is often
+    the odd one. Nothing when none opens it with a sentence."""
+    said = []
+    for path, d in docs.items():
+        text = index.lead(under[1]) if d and (under := re.search(rf"^ {{0,3}}## +{re.escape(heading)}(?: +#+)? *\n(.*?)(?=^ {{0,3}}#{{1,2}} |\Z)", d.prose, re.M | re.S)) else ""
+        text = " ".join(text.split())
+        if re.match(r"\w|[`*\"'\[(]", text) and not parse.FORBIDDEN.search(text) and "|" not in text and "```" not in text:
+            said.append((path, text))
+    if not said:
+        return {}
+    path, text = sorted(said, key=lambda s: (len(s[1]), s[0]))[len(said) // 2]
+    return {"about": f"Such as in {path}: {textwrap.shorten(text, LONGEST, placeholder=' ...')}"}
 
 
 def _kept(heading: str) -> bool:
@@ -487,6 +512,9 @@ def survey(root: Path, draft: Draft) -> Survey:
     follow = {name: _status([draft.rows[i] for i in by_name[name]], docs[name]) for name in fresh}
     past = infer.traces(root, {p: key for name, key in follow.items() if key for p in docs[name]})
 
+    pages = functools.cache(lambda: [(p, d.prose) for p, file in files.items() if (d := read.get(p) or _document(file))])
+    relied = functools.cache(lambda key: infer.relied(key, pages()))
+
     planned = []
     for name, rows in by_name.items():
         globs = tuple(draft.rows[i].glob for i in rows)
@@ -494,7 +522,7 @@ def survey(root: Path, draft: Draft) -> Survey:
             origin = "Substrate's" if (LIBRARY / f"{name}.md").is_file() else "this host's"
             planned.append(Planned(name, tuple(rows), globs, origin, host.kinds[name], None))
             continue
-        answers, evidence = derive(name, [draft.rows[i] for i in rows], docs[name], m.discriminator, past, ctx)
+        answers, evidence = derive(name, [draft.rows[i] for i in rows], docs[name], m.discriminator, past, ctx, relied)
         try:
             kind = define.parse_answers(answers, m).kind
         except define.DefineError as e:
@@ -509,7 +537,7 @@ def survey(root: Path, draft: Draft) -> Survey:
 
     violations: list[Violation] = []
     if not problems:
-        instances = [dataclasses.replace(i, fields={f.name: v for f in kinds[i.kind].fields if (v := i.frontmatter.get(f.name)) is not None}) if i.kind in fresh else i for i in instances]
+        instances = [dataclasses.replace(i, fields={f.name: v for f in kinds[i.kind].fields if (v := f.given(i.path) if f.source is Source.PATH else i.frontmatter.get(f.name)) is not None}) if i.kind in fresh else i for i in instances]
         unmatched, _ = bind.unmatched(root, sim, empty, instances, None)
         told = heard.of(root, m, kinds)
         ctx = validate.Context.of({**BUILTIN, **kinds}, host.definitions + instances + told.instances(), sim.discriminator, elsewhere=told.meant)
@@ -555,15 +583,26 @@ def _some(counts: list[tuple[str, int]], most: int | None) -> str:
 def _moves(p: Planned, key: str, seen: infer.Seen, most: int | None) -> str:
     """What the line of a status field says of its moves, each with how often git history shows it."""
     life = p.answers.get("lifecycle")
+    moves = [(m["from"], m["to"]) for m in life.get("moves", [])] if life else [m for m, n in seen.moves.most_common() if n > 1]
+    once = [" -> ".join(m) for m, n in sorted(seen.moves.items()) if n == 1 and m not in moves]
+    left = f" {len(once)} move{'s' * (len(once) > 1)} seen once {'are' if len(once) > 1 else 'is'} left out" + (f": {', '.join(once)}" if most is None else "") + "." if once else ""
     if life:
-        moves = [(m["from"], m["to"]) for m in life.get("moves", [])]
         return (f" New files start at {_some([(s, seen.starts[s]) for s in life['start']], most)}."
-                + (f" Moves: {_some([(' -> '.join(m), seen.moves[m]) for m in moves], most)}." if moves else ""))
+                + (f" Moves: {_some([(' -> '.join(m), seen.moves[m]) for m in moves], most)}." if moves else "") + left)
     if not seen.moves:
         return " No move seen, so none is refused."
     if key in {f["name"] for f in p.answers["fields"] if f["required"]}:
-        return " No moves are held."
-    return f" Moves, held only once `{key}` is in `required`: {_some([(' -> '.join(m), n) for m, n in seen.moves.most_common()], most)}."
+        return " No moves are held." + left
+    return (f" Moves, held only once `{key}` is in `required`: {_some([(' -> '.join(m), seen.moves[m]) for m in moves], most)}." if moves else " No moves are held.") + left
+
+
+def _passed(f: dict, relied: tuple[str, str] | None) -> str:
+    """What the line of a link says of a change to a file it names."""
+    if f["name"] == DEPENDS_ON:
+        return ""
+    if not f.get("follows"):
+        return "" if "follows" in f else ' Nothing says that a file depends on what it names here. If it does, add `"follows": true`.'
+    return " A change to one is passed along to each file that names it" + (f", since {relied[0]} says: {relied[1]}. Strike that with `\"follows\": false`." if relied else ".")
 
 
 def _found(p: Planned, most: int | None) -> list[str]:
@@ -575,9 +614,9 @@ def _found(p: Planned, most: int | None) -> list[str]:
             states = _some([(v, seen.now[v]) for v in f.get("values", [])], most)
             out.append(f"`{key}`: {states}." + (_moves(p, key, seen.past, most) if seen.past else ""))
         elif f.get("target"):
-            out.append(f"`{key}`: {f['type']} to {'any type' if f['target'] == ANY_KIND else f['target']}, {seen.now.total()} seen.")
+            out.append(f"`{key}`: {f['type']} to {'any type' if f['target'] == ANY_KIND else f['target']}, {seen.now.total()} seen.{_passed(f, seen.relied)}")
         elif seen.near:
-            out.append(f"`{key}`: text. {seen.near}.")
+            out.append(f"`{key}`: text. {seen.near}." + (f" As a link it would pass a change along, since {seen.relied[0]} says: {seen.relied[1]}." if seen.relied else ""))
     return out
 
 
@@ -637,7 +676,7 @@ def view(s: Survey) -> str:
             out += [f"| {f['name']} | {_shown(f)} | {'yes' if f['required'] else 'no'} | {f['about']} |" for f in fields] or []
             if p.answers.get("sections"):
                 out += ["", "Required sections: " + ", ".join(f"`{x['heading']}`" for x in p.answers["sections"]) + "."]
-            guessed = [{k: f[k] for k in ("name", "type", "values", "target") if k in f} for f in fields if "values" in f or "target" in f]
+            guessed = [{k: f[k] for k in ("name", "type", "values", "target", "follows") if k in f} for f in fields if "values" in f or "target" in f]
             if guessed:
                 out += ["", "To correct a state, a link or a move, copy these keys into the kind's row in the draft and edit them:", "", "```json",
                         '"fields": ' + json.dumps(guessed, ensure_ascii=False) + ("," if "lifecycle" in p.answers else ""),

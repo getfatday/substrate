@@ -6,8 +6,9 @@
 
 A commit, a branch, a staged change and an unsaved edit are one question here: what was there, and what is there now.
 For each thing that differs it prints the move, such as `draft -> approved`, then what follows from what its type and its
-links already say: a hook on that move, a subscription to it, a file written or generated from it, a part of a goal that wants its
-proof, a text whose test no longer counts, a link that now leads nowhere. `check --staged` and `check --base` print the
+links already say: a hook on that move, a subscription to it, a file written or generated from it, a file that names it in
+a link its type marks `follows`, a part of a goal that wants its proof, a text whose test no longer counts, a link that
+now leads nowhere. `check --staged` and `check --base` print the
 same lines as notes. It looks at nothing else, so an old gap never shows up under a new change.
 
 A thing of a type in another system has no commit. It differs from one when `hear` heard a change in it after that commit
@@ -31,7 +32,7 @@ from .adapter import NoAnswer
 from .files import Files
 from .git import Git
 from .heard import Outside
-from .model import BUILTIN, TEXT_KINDS, HookKind, Kind, Manifest, Note, Violation, linked_from
+from .model import BUILTIN, DEPENDS_ON, TEXT_KINDS, HookKind, Kind, Manifest, Note, Violation, linked_from
 
 HEARD = ("document-created", "document-updated", "lifecycle-changed")  # the events a difference between two commits can be
 
@@ -159,14 +160,16 @@ def changes(now: State, rev: str) -> Iterator[Seen]:
 
 
 def broken(now: State, found: Iterable[Seen]) -> Iterator[Next]:
-    """Each link these changes leave leading nowhere: one they wrote, or one to a file they took away or moved."""
+    """Each link these changes leave leading nowhere: one they wrote, or one to a file they took away or moved. One in a
+    markdown file with no type is told and refuses nothing, since no type says what such a file must hold."""
     found = list(found)
+    typed = lambda link: now.graph.things[link.source].type != graph.FILE
     said = {s.change.path: s.said for s in found}
     lost = set()
     for c in (s.change for s in found):  # told of the file that went, since a commit answers for the files it changes (D140)
         for link in now.graph.to(c.path if c.move == "gone" else c.was) if c.was or c.move == "gone" else ():
             lost.add(link)
-            yield Next(c.path, f"`{link.source}` still names `{link.target}`", "change that link", True)
+            yield Next(c.path, f"`{link.source}` still names `{link.target}`", "change that link", typed(link))
         if c.was or c.move == "gone":
             old = PurePosixPath(c.was or c.path)
             ghost = graph.Thing(str(old), old.parent.name if old.name == "SKILL.md" else old.stem, c.type, "", "")
@@ -175,7 +178,7 @@ def broken(now: State, found: Iterable[Seen]) -> Iterator[Next]:
                     yield Next(c.path, f"`{source}` may still mean it by `{ghost.name}`", "read that line")
     for link in now.graph.dangling:
         if link not in lost and link.source in said and link.target not in said[link.source]:
-            yield Next(link.source, f"it names `{link.target}`, which is not there", "fix the name, or add what it names", True)
+            yield Next(link.source, f"it names `{link.target}`, which is not there", "fix the name, or add what it names", typed(link))
 
 
 def at_hand(root: Path, manifest: Path, report: object, rev: str) -> tuple[list[Violation], list[Note]]:
@@ -207,7 +210,7 @@ def sets_off(kinds: dict[str, Kind], name: str) -> bool:
     kind = kinds[name]
     heard = [dispatch.condition(s.condition) for k in kinds.values() for s in k.logic.subscriptions if s.event in HEARD and (kind.lifecycle or s.event != "lifecycle-changed")]
     return (any(h.hook is not HookKind.GUARD for h in kind.hooks)
-            or any(r.field == behind.DEPENDS_ON for _, r in linked_from(kinds, name))
+            or any(r.follows for _, r in linked_from(kinds, name))
             or any(c.field != "type" or dispatch.holds(c, {"type": name}, Path()) for c in heard))
 
 
@@ -217,11 +220,12 @@ def follows(now: State, found: Iterable[Seen]) -> Iterator[Next]:
     found = list(found)
     kinds = now.report.kinds
     ctx = validate.Context.of({**BUILTIN, **kinds}, now.report.things, now.report.manifest.discriminator, elsewhere=now.report.heard.meant)
-    sources: dict[str, list[str]] = {}
-    for path, _, source in behind.dependencies(now.report.instances, ctx):
-        if source:
-            sources.setdefault(source, []).append(path)
     touched, here = {s.change.path for s in found}, {i.path: i for i in now.report.things}
+    links = [(source, path, DEPENDS_ON) for path, _, source in behind.dependencies(now.report.instances, ctx) if source]
+    links += [(x.target, x.source, x.field) for x in now.report.links if ctx.kinds[here[x.source].kind].field(x.field).follows]
+    along: dict[str, dict[str, str]] = {}  # a file -> each file a change to it is passed along to, and the link that says so
+    for source, path, field in links:
+        along.setdefault(source, {}).setdefault(path, field)
     map_ = parts.parts(now.root, now.report.manifest, kinds, now.report.instances)
     held, book = parts.texts(now.root, map_), parts.Book.beside(now.manifest)
     for seen in found:
@@ -242,8 +246,10 @@ def follows(now: State, found: Iterable[Seen]) -> Iterator[Next]:
             for s in k.logic.subscriptions:
                 if s.event == event and dispatch.holds(dispatch.condition(s.condition), payload, now.root):
                     yield Next(c.path, f"`{name}` listens for {event} when {s.condition}", f"run its `{s.handler}`")
-        for path in sorted(set(sources.get(c.path, ())) - touched):
-            yield Next(c.path, f"`{path}` is written from it", "read that file again, and update it" + (" if it no longer holds" if it else " or set its `checked-at`"))
+        for path, field in sorted(along.get(c.path, {}).items()):
+            if path not in touched and c.move != "moved":  # a move is no change to what a file says (behind.py)
+                yield (Next(c.path, f"`{path}` is written from it", "read that file again, and update it" + (" if it no longer holds" if it else f" or set its `{behind.CHECKED_AT}`")) if field == DEPENDS_ON
+                       else Next(c.path, f"`{path}` names it in `{field}`", "read that file again, and update it where it no longer holds"))
         if c.path in held and parts.behind(held[c.path], book):
             yield Next(c.path, "its last test was of other words", f"try it again, then `parts --tested WHERE {c.path}`")
         for path, do in made(now, c):

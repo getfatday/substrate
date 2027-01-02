@@ -552,8 +552,8 @@ def extract(fields: tuple[Field, ...], doc: Document) -> dict[str, object]:
     out: dict[str, object] = {}
     for f in fields:
         value: object = None
-        if f.source is Source.COLUMN:
-            continue  # a cell of a tsv file's row, which no markdown document holds
+        if f.source in (Source.COLUMN, Source.PATH):
+            continue  # a cell of a tsv file's row, which no markdown document holds, and a path, which bind.py knows
         if f.source is Source.FRONTMATTER:
             value = (doc.frontmatter or {}).get(f.name)
         elif f.source is Source.BODY:

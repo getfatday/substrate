@@ -21,4 +21,4 @@ stateDiagram-v2
 1. Read the file's `status`.
 2. Find the row from it to the status you want. If there is none, change nothing, and tell the user which moves the current status allows.
 3. Change only the `status:` line, and what the row's `when` asks for.
-4. Run `python3 .substrate/substrate check --as hypothesis <file>`. `status-transition` compares the file with the last commit, and refuses a status that no chain of rows reaches.
+4. Run `python3 .substrate/substrate check --as hypothesis <file>`. `status-transition` compares the file with the last commit, and allows one row of the table. Commit that move before you make the next one.

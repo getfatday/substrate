@@ -14,7 +14,12 @@ Where the rules come from:
              person, and each of six agents that read such a draft had to undo it.
     moves    the directly-follows graph of process mining (pm4py's discover_dfg): each file is a case, and
              the values its status took are its events. A move is counted each time it was made, and so is
-             each value a file began with.
+             each value a file began with. One seen once is as likely a slip, so it is left out, unless it is the
+             only way into a state.
+    follows  only a sentence of the repository's own that names the field and says that a file depends on what it
+             names there. How often both files change in one commit cannot say it: in Python's PEPs that is
+             21 times more often than by chance along `Requires`, 27 along `Superseded-By` and 37 along `Replaces`
+             (D232).
 """
 from __future__ import annotations
 
@@ -35,6 +40,13 @@ NEARLY = 0.8  # a field is worth a word when this share of its values names file
 STATUS = (events.STATUS, "state", "stage")  # what a status field is called, the likeliest first
 NUMERIC = re.compile(r"[-+]?\d[\d.:/-]*")  # a number, a date, a time or a version
 UNFIT = re.compile(r"[,|`\\\n]|^\s|\s$|\s\s")  # what an enum's value cannot hold, or a kind's table would read back another way
+VERB = r"(?:depend(?:s|ed|ent)?|rel(?:y|ies|ied)|buil(?:d|ds|t)|based|derived?|translated?|written|generated|copied)"
+NEVER = r"(?<!\bnot )(?<!n't )(?<!\bnever )"
+# `the papers this one depends on`, `on which it depends` and `relied upon by this one`. Not `papers that depend on this one`.
+RELIES = re.compile(rf"{NEVER}\b{VERB} (?:on|upon|from)\b(?! (?:this|it|the current)\b)|\b(?:on|upon|from) which\b[^.]*{NEVER}\b{VERB}\b", re.I)
+FENCED = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1|\Z)", re.M | re.S)
+BLOCK = re.compile(r"\n\s*\n|\n(?=\s*(?:[-*+|]|#+|\d+\.) )")  # a paragraph, an item, a row or a heading ends here
+SENTENCE = re.compile(r"(?<=[.!?]) +(?=[A-Z`*])")
 TEXTS = 1000  # how many old versions are in memory at once
 
 
@@ -130,24 +142,39 @@ def is_states(values: Counter[str], status: bool) -> bool:
 def lifecycle(key: str, values: Iterable[str], seen: Seen) -> dict | None:
     """define's `lifecycle` from the moves seen between `values`, or None when there are none. The start
     that the most commits began a file with comes first, since define's create template takes that one,
-    and an import adds many files at once, whatever their state. A state that no start leads to, as in
-    a shallow clone, is a start."""
+    and an import adds many files at once, whatever their state. A move seen once is left out, unless a
+    state has no other way in. A state that no start leads to, as in a shallow clone, is a start."""
     values = list(values)
-    moves = [m for m, _ in seen.moves.most_common() if set(m) <= set(values)]
-    if not moves:
-        return None
-    entered = {to for _, to in moves}
+    ranked = [m for m, _ in seen.moves.most_common() if set(m) <= set(values)]
+    moves = [m for m in ranked if seen.moves[m] > 1]
+    entered = {to for _, to in ranked}
     starts = sorted((s for s in seen.starts if s in values), key=lambda s: (-seen.births[s], s in entered, s))
-    while lost := [v for v in values if v not in Lifecycle(key, (*((None, s) for s in starts), *moves)).reachable(None)]:
-        starts.append(min(lost, key=lambda v: v in entered))
-    return {"field": key, "start": starts, "moves": [{"from": a, "to": b} for a, b in moves]}
+    while lost := [v for v in values if v not in (there := Lifecycle(key, (*((None, s) for s in starts), *moves)).reachable(None))]:
+        way = next((m for m in ranked if m[0] in there and m[1] in lost), None)
+        if way:
+            moves.append(way)
+        else:
+            starts.append(min(lost, key=lambda v: v in entered))
+    return {"field": key, "start": starts, "moves": [{"from": a, "to": b} for a, b in moves]} if moves else None
+
+
+def relied(name: str, texts: Iterable[tuple[str, str]]) -> tuple[str, str] | None:
+    """Where a text says that a file depends on what it names in the field `name`: the text's path, and the shortest
+    sentence that says so. `texts` holds each text with its path."""
+    form = re.compile(rf"(?:`+|\*\*){re.escape(name)}:?(?:`+|\*\*)|(?<![\w-]){re.escape(name)} (?:header|field|key|property)\b")
+    found = []
+    for path, text in texts:
+        for block in BLOCK.split(FENCED.sub("", text)) if name in text else ():
+            line = re.sub(r"^(?:[-*+]|#+|\d+\.) ", "", " ".join(block.split()))
+            found += [(path, said.rstrip(".")) for said in SENTENCE.split(line) if form.search(said) and RELIES.search(said)]
+    return min(found, key=lambda f: len(f[1]), default=None)
 
 
 def link(values: list[tuple[str, str]], ctx: validate.Context) -> tuple[str | None, list[tuple[str, str]]]:
     """The type whose files all of `values` name, each with the path of the file that holds it, ANY_KIND
     when they are of several, and the values that name no file. None when the field names no files: too
     few of its values do, or one names the file it is in, as a title does."""
-    if all(v.isdecimal() for _, v in values):
+    if sum(validate.asked(v) is not None for _, v in values) >= NEARLY * len(values):
         return _numbered(values, ctx)
     found, lost = [], []
     for path, value in values:
@@ -184,23 +211,23 @@ def states(now: Counter[str], seen: Seen | None) -> list[str]:
     return sorted({*now, *had}, key=lambda v: (-now[v], -had[v], v))
 
 
-def guess(texts: list[tuple[str, str]], type_: str, seen: Seen | None, ctx: validate.Context) -> tuple[dict, str]:
-    """A field's type as define's answers hold it, and what the owner may want to know of one left as text:
-    that its values mostly name files, or that few values repeat.
+def guess(texts: list[tuple[str, str]], type_: str, seen: Seen | None, ctx: validate.Context) -> tuple[dict, str, str | None]:
+    """A field's type as define's answers hold it, what the owner may want to know of one left as text,
+    that its values mostly name files or that few values repeat, and the type those files are of.
     `texts` holds each text the field has, with the path of its file, `type_` is the type the values have
     on their face, and `seen` is given for the status field."""
     now = Counter(v for _, v in texts)
     if seen and is_states(seen.values, status=True):
-        return {"type": "enum", "values": states(now, seen)}, ""
+        return {"type": "enum", "values": states(now, seen)}, "", None
     if type_ not in ("string", "list") or not texts:
-        return {"type": type_}, ""
+        return {"type": type_}, "", None
     target, lost = link(texts, ctx)
     if target and not lost:
         one = type_ == "string" and len({path for path, _ in texts}) == len(texts)
-        return {"type": "link" if one else "links", "target": target}, ""
+        return {"type": "link" if one else "links", "target": target}, "", target
     if target:
         of = "files" if target == ANY_KIND else f"{target} files"
-        return {"type": type_}, f"{len(texts) - len(lost)} of {len(texts)} values name {of}, and `{lost[0][1]}` in {lost[0][0]} names no file"
+        return {"type": type_}, f"{len(texts) - len(lost)} of {len(texts)} values name {of}, and `{lost[0][1]}` in {lost[0][0]} names no file", target
     if type_ == "string" and is_states(now, status=False):  # said and not held: two owners so far are no list of who may be one
-        return {"type": type_}, f"{len(texts)} files use {len(now)} values: {', '.join(f'{v} {now[v]}' for v in states(now, None))}"
-    return {"type": type_}, ""
+        return {"type": type_}, f"{len(texts)} files use {len(now)} values: {', '.join(f'{v} {now[v]}' for v in states(now, None))}", None
+    return {"type": type_}, "", None

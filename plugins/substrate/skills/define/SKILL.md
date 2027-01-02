@@ -82,7 +82,7 @@ Keep each message under about 25 lines. Use tables and arrows, not paragraphs.
 | links | a list of links | `related: ["0002-cache"]` |
 | mapping | keys and their values, unchecked | `metadata: {owner: ops}` |
 
-A link names a kind: this one or one the manifest registers. A field cannot be named `type` or any key YAML reads as a bool, such as `yes` or `on`.
+A link names a kind: this one or one the manifest registers. A field can be named `type` only when `files` says where the files are and `typed` is not true. It cannot be named a key YAML reads as a bool, such as `yes` or `on`.
 
 A log a helper appends to, one record per row, is a tsv kind: `"format": "tsv"`, globs such as `logs/*.tsv`, and fields that are its columns in order, each a string, enum, date, number or bool. A column's `"pattern"` is a regex each cell must match, such as an ISO 8601 time. A tsv kind has no sections, children or lifecycle.
 
@@ -125,7 +125,7 @@ A log a helper appends to, one record per row, is a tsv kind: `"format": "tsv"`,
 
 	`"good"` is one line on what a good file lets its reader do. `lessons` holds the rules that mistakes earned. The create and edit operations show `good` and each `do`. `scar`, `try` and `ask` stay in the answers.
 
-	Leave out `lifecycle` when the file has no status. Leave out `triggers` and the name alone finds the kind. `required` defaults to false. Every text value is one line without `|`. `files` lists every glob of the kind, each once; the generator adds the ones the manifest lacks to its Collections, in that order. It adds a row for each child's path too, from the folder the kind's files sit in, so a file created there is checked, and writes an `index.md` with an empty `## Contents` section in each folder a glob names, unless one is there; with `"index": false` it writes none, for a folder that a program reads whole or that many branches add files to at once; the manifest's `ignore` list keeps that index from being checked as a file of the kind.
+	Leave out `lifecycle` when the file has no status. Leave out `triggers` and the name alone finds the kind. `required` defaults to false. Every text value is one line without `|`. `files` lists every glob of the kind, each once; the generator adds the ones the manifest lacks to the end of its Collections, in that order, but puts one that is narrower than a row already there above that row. It adds a row for each child's path too, from the folder the kind's files sit in, so a file created there is checked, and writes an `index.md` with an empty `## Contents` section in each folder a glob names, unless one is there; with `"index": false` it writes none, for a folder that a program reads whole or that many branches add files to at once; the manifest's `ignore` list keeps that index from being checked as a file of the kind.
 2. Run `python3 scripts/run.py define .substrate/kinds/<name>/answers.json` from the repository root. `scripts/run.py` is in this skill's folder.
 3. Show the user the generator's output as it printed it. Then explain each line in plain words:
 	- `write` lines name the files it wrote. The run writes another kind's skill again when the new kind links to that kind or hosts it, since that skill lists what consumes it.

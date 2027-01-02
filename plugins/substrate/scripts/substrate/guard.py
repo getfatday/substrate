@@ -6,7 +6,7 @@ did not break before, or leaves broken a part of the file the call changes:
 
     status-transition   the status moved further than one move of the kind's lifecycle, or a new
                         file starts in a state that is no start. An edit is one step, so the guard
-                        refuses a move that skips a state; `check`, which sees two versions, cannot.
+                        refuses a move that skips a state, before `check` refuses the commit for it.
     kind-change         the discriminator names one kind before the call and another after it. A
                         retype swaps the lifecycle that governs the file, so it is never one edit.
     kind-unknown        the discriminator names no registered kind, and did not name it before. A
@@ -33,14 +33,13 @@ from __future__ import annotations
 
 import json
 import traceback
-from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
 from . import bind, index, parse, routes, validate
 from .files import ignored
-from .model import BUILTIN, MANIFEST, Instance, Kind, Lifecycle, Role, Rule, Violation
+from .model import BUILTIN, MANIFEST, Instance, Kind, Role, Rule, Violation
 
 TOOLS = ("Edit", "Write", "MultiEdit")
 # The rules that read one file alone, by the part of the file each reads: the frontmatter, then the
@@ -126,18 +125,6 @@ def _instance(rel: str, root: Path, kind: Kind, doc: parse.Document | parse.Pars
         return e
 
 
-def _path(life: Lifecycle, start: str, goal: str) -> list[str]:
-    """The states after `start` on a shortest chain of moves to `goal`, or [] when none leads there."""
-    seen, todo = {start: [start]}, deque([start])
-    while todo:
-        state = todo.popleft()
-        for to in life.next(state):
-            if to not in seen:
-                seen[to] = seen[state] + [to]
-                todo.append(to)
-    return seen.get(goal, [start])[1:]
-
-
 def _states(states: tuple[str, ...]) -> str:
     return " or ".join(f"`{s}`" for s in states)
 
@@ -159,7 +146,7 @@ def step(rel: str, kind: Kind, before: Instance | None, after: Instance) -> Viol
     onward = life.next(was)
     rule = f"the {kind.name} lifecycle moves `{was}` only to {_states(onward)}" if onward else f"`{was}` is final in the {kind.name} lifecycle"
     message = f"`{life.field}` changes from `{was}` to `{now}` in one edit, and {rule}"
-    chain = _path(life, was, now)
+    chain = life.path(was, now)
     if chain:
         hint = f"move it one step at a time: set `{life.field}` to `{chain[0]}` first"
     elif onward:

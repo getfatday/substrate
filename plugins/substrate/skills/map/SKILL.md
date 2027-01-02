@@ -66,6 +66,7 @@ A file belongs to the first row whose glob matches it, top to bottom, as in the 
 | drop a row | delete it; its files fall to a later row that matches, or to no kind |
 | make a key optional | the row's `required`: the keys that stay required |
 | drop a required section | the row's `sections`: the headings that stay required |
+| correct a state, a move or a link | the row's `fields` and `lifecycle`: copy both from that kind's part of `.substrate/proposals.md` and edit them |
 | ignore a folder | add a glob such as `drafts/**` to `ignore` |
 
 Use a short script for an edit to many rows. Fix every line `show` lists under "Fix these" before you send the draft.

@@ -40,6 +40,8 @@ The files Substrate writes into your repository run without the plugin. To check
 
 A file can name the files it is written from, such as `depends-on: docs/goals/launch.md` in its frontmatter. When one of them changes, `check` says that the file is behind and gives the command that shows the change. Once you update the file, the files that depend on it are next. `/document-lint --behind --fix` works through them in order.
 
+Your files may say it under another name, such as `requires`. The type of those files can mark that link, and then `changed` names each file that links to the one you edited. `/substrate:map` proposes the mark when one of your own pages says what the field means.
+
 ## See how the parts fit
 
 Run `python3 .substrate/substrate parts` to see each kind, the words that open it, its skill, the playbook its steps come from and its files. It also lists each skill, agent or prompt of yours that should be tried again, once you have recorded a trial with `--tested`.

@@ -83,7 +83,7 @@ def entries(root: Path, report) -> list[Entry]:
         *(Entry(name, "type", kind.description, kind.why) for name, kind in sorted(kinds.items())),
         *(Entry(name, "rule", rule.holds, rule.why) for name, rule in rules().items()),
         *(Entry(name, "command", does) for name, does in cli.COMMANDS.items()),
-        *(Entry(t.name, t.type, f"Opens the type {opens[t.says]}: {t.says}" if t.says in opens else t.says or t.heard, path=path) for path, t in graph.of(root, report).things.items() if t.type != "kind"),
+        *(Entry(t.name, t.type, f"Opens the type {opens[t.says]}: {t.says}" if t.says in opens else t.says or t.heard, path=path) for path, t in graph.of(root, report).things.items() if t.type not in ("kind", graph.FILE)),
         *_modules(root),
     ]
 
