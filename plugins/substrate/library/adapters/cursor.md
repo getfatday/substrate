@@ -28,6 +28,17 @@ A row that says `yes` still gives a skip line, as the Claude Code adapter's rows
 | automations | yes | This session cannot create Cursor Automations, so leave a placeholder for anything a later step needs from this one, such as a URL or a key, and name it here | "Grok Build Automations run cloud agents in the background, either on a schedule or in response to events", and the built-in `/automate` skill creates one. | https://docs.grok.com/build/agents-window/cloud-agent/automations and https://docs.grok.com/build/agents-window/skills | 2026-12-18 | documented, not run |
 | review-bot | yes | This session cannot reach Bugbot, so triage its comments on the PR as ordinary review threads | Bugbot "reviews pull requests and identifies bugs", runs on each PR update or on a `bugbot run` comment, and is configured in Automations. | https://docs.grok.com/build/agents-window/bugbot | 2026-12-18 | documented, not run |
 
+## Abilities
+
+None yet. Each row says what stands in the way, from Cursor's public docs, fetched on 2027-01-02. Nobody ran it for this.
+
+| ability | of | runs | note |
+|---|---|---|---|
+| start | agent | | On this machine `grok -p` runs an agent until it ends, and no command leaves one running. Cursor's cloud API starts agents on Cursor's machines, with a key of its own. It is not tried here, so it is not offered |
+| send | agent | | No command gives a prompt to an agent that runs on this machine. `grok -r SESSION -p` goes on with one that has ended. Cursor's cloud API can send to a cloud agent, and is not tried here |
+| stop | agent | | No command stops an agent that runs on this machine. Cursor's cloud API can cancel the run of a cloud agent, and is not tried here |
+| get | agent | | No command says how an agent on this machine is. Cursor's cloud API says it of a cloud agent, and is not tried here |
+
 ## Names
 
 None. The library's text is the text Cursor reads.

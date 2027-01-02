@@ -16,9 +16,9 @@ Under HOST it writes:
                             would be typed (D89). A kind the host already registers under
                             one of those names is the host's: the run keeps it, registers none of
                             the library's under that name, and says so (D91)
-    .substrate/adapters/    the harness adapters but Claude Code's, whose folder gets each kind's skill
-                            with no target, so the manifest's `targets` can name any of them, as
-                            `targets: [adapters/cursor.md]`
+    .substrate/adapters/    the adapters. The manifest's `targets` can name a harness's, as
+                            `targets: [adapters/cursor.md]`, and Claude Code's folder gets each kind's skill
+                            with no target. One that runs programs runs once `## Collections` has its row
     .substrate/manifest.md  a starter manifest when the host has none. The host owns it: a later run
                             only appends the collections its artifacts need (manifest())
     .substrate/index.md     the disclosure index (index.py), generated from the host's files once
@@ -444,27 +444,29 @@ def clashes(own: Mapping[str, str]) -> list[str]:
 
 # What a host's check reads of an adapter. The Names stay with the plugin, whose copy a run renders the library from: a
 # host holds no library they could map, so `name-unmatched` would report every row of a target.
-ADAPTER_COLUMNS = {"Capabilities": ("capability", "has", "skip")}
+ADAPTER_COLUMNS = {"Capabilities": ("capability", "has", "skip"), "Abilities": ("ability", "of", "runs", "note"), "Saved": ("moment", "id", "of", "text", "state", "send", "stop", "note")}
 
 
 def _adapter(substrate: Source, path: Path) -> Artifact:
-    """An adapter as a host holds it. One that runs programs goes there whole, with its programs and saved answers, and
-    runs once the host's manifest names it (systems.py). Of a harness's the host gets its frontmatter, and the columns of its
-    capabilities that `check` reads. Its prose, its names and its evidence stay with the plugin: they cite the
-    harness's docs and Substrate's research, which a host does not hold."""
+    """An adapter as a host holds it, with its programs and saved answers, which run once the host's manifest names it
+    (systems.py). Of a harness's file the host gets the frontmatter, and the columns that `check` and a try read. Its prose,
+    its names and its evidence stay with the plugin: they cite the harness's docs and Substrate's research, which a host
+    does not hold."""
     text = _text(path)
     doc = parse.parse_document(text)
     a = Artifact(substrate, path.relative_to(SUBSTRATE).as_posix(), ADAPTERS_HOME, path.name, Tier.MATERIALIZED)
-    if doc.table("Abilities"):
-        a.files.update(provenance.covered(path))
+    a.files.update(provenance.covered(path))
+    if not doc.table("Capabilities"):
         return a
     front = text.split("\n---\n", 1)[0] + "\n---\n"
     reader = (doc.frontmatter or {}).get("harness") or path.stem
     blocks = [front, f"# {reader}", f"The capabilities {reader} has, and the skip line for each it lacks, as Substrate's adapter gives them. A manifest that names this file in `targets` gets each kind's skill in the folder `skills` names."]
+    if any(r.get("runs") for r in doc.table("Abilities") or []):
+        blocks.append(f"Its programs reach the agents in {reader} once the manifest has the row `| {ADAPTERS_HOME}/{path.name} | adapter |` at the top of `## Collections`.")
     for heading, columns in ADAPTER_COLUMNS.items():
         rows = doc.table(heading) or []
         if rows or heading == "Capabilities":
-            used = [c for c in columns if any(r.get(c) for r in rows)] or list(columns[:3])
+            used = [c for c in columns if c in columns[:3] or any(r.get(c) for r in rows)]
             lines = ["| " + " | ".join(used) + " |", "|" + "---|" * len(used), *("| " + " | ".join(parse.cell(r.get(c, "")) for c in used) + " |" for r in rows)]
             blocks += [f"## {heading}", "\n".join(lines)]
     a.files[path.name] = ("\n\n".join(b.rstrip("\n") for b in blocks) + "\n").encode()
@@ -884,7 +886,7 @@ def build(plugin: Path | None = None, bundles: tuple[str, ...] = (), ci: bool = 
     quiet = frozenset(quiet if library else TEXT_KINDS)
     kind_files = sorted(p for p in (SUBSTRATE / "library" / "kinds").glob("*.md") if library or p.stem not in WORKFLOW_KINDS)
     index.update({p: f"{KINDS_HOME}/{p.name}" for p in kind_files})
-    adapter_files = sorted(p for p in ADAPTERS.glob("*.md") if p.stem != LIBRARY_TARGET)  # Claude Code's folder gets every kind's skill without a target
+    adapter_files = sorted(ADAPTERS.glob("*.md"))
     skills = []
     for b in bundles:
         folder = (source.root / b).resolve()

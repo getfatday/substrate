@@ -27,6 +27,17 @@ A row that says `yes` still gives a skip line, as the other adapters' rows do, s
 | automations | yes | This session cannot schedule a prompt or wake on an event, so leave a placeholder for anything a later step needs from this one, such as a URL or a key, and name it here | Codex CLI 0.180.0: `codex queue --resume` woke a waiting thread once `codex app-server daemon start` had run, and without the daemon the message only waited. `CODEX_THREAD_ID` is set in the session's shell. |
 | review-bot | yes | This session cannot run a review bot, so triage its comments on the PR as ordinary review threads | Codex CLI 0.180.0: `codex exec review` runs a review, with `--base`, `--commit` or `--uncommitted`. On GitHub, `@codex review` asks for one, by the docs: learn.chatgpt.com/docs/third-party/github.md. |
 
+## Abilities
+
+None yet. Each row says what stands in the way, from the source of Codex read on 2027-01-02 (openai/codex at cfbdbdc). Nobody ran it for this.
+
+| ability | of | runs | note |
+|---|---|---|---|
+| start | agent | | No command of Codex starts an agent and leaves it running. `codex exec` runs one until it ends, so a person can run `codex exec - < job.md` and wait. Not known: whether its app server or Codex Cloud would do |
+| send | agent | | `codex queue` takes a message for a thread and does not say whether the thread ever had it, and users report lost ones (openai/codex issue 41060). A person can run `codex exec resume THREAD - < more.md` once the thread has ended |
+| stop | agent | | No command of Codex stops a thread. End the program that runs it |
+| get | agent | | No command of Codex says how a thread is |
+
 ## Equivalents
 
 Each Cursor-only feature the library names, what serves the same purpose in Codex, and the text the render holds for it in one file. `tests/unit/test_rendered.py` checks that the file holds the text.

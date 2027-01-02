@@ -10,7 +10,7 @@ rules: [field-required, field-type, field-unknown, adapter-abilities, adapter-na
 An adapter is a markdown file that says how Substrate reaches one system. What it holds depends on the system.
 
 - Any system that holds things, such as the tickets of a tracker, has `## Abilities`: which program to run to list them, to get one and to hear what changed.
-- A harness, such as Claude Code, is the system where agents live. It has `## Capabilities`, from which the workflow library is written in its words.
+- A harness, such as Claude Code, is the system where agents live. It has `## Capabilities`, from which the workflow library is written in its words. Where a program can start its agents, tell them more or stop them, it has `## Abilities` for that too.
 
 ## A system that holds things
 
@@ -26,7 +26,7 @@ An adapter is a markdown file that says how Substrate reaches one system. What i
 - `keys`, optional, lists the environment variables its programs may read, such as `[TICKETS_TOKEN]`. Write their names here and never a key. Nothing is asked until each is set, but for a name that ends in `?`, as in `TICKETS_TOKEN?`, which a program gets where it is set and does without where it is not. A program sees these, `PATH`, `HOME`, the language settings and the usual proxy and certificate settings, and no other variable.
 - `wait`, optional, is the seconds a program has. Left out, it is 30.
 - `links`, optional, says which links lead to its things: a regular expression for the whole link, with one pair of brackets around the thing's id, such as `'https://tickets\.example/(T-\d+)'`. It is the only thing that says so. See "Links and waiting".
-- `## Abilities` has one row per ability: `ability` (`list`, `get` or `changes`), `of`, the types of things it is about with commas between them, `runs`, the command, and `note`, optional. The command runs from the adapter's folder, and no shell reads it. Give no row to an ability the system does not have.
+- `## Abilities` has one row per ability: `ability` (`list`, `get` or `changes`, and for agents `start`, `send` or `stop`), `of`, the types of things it is about with commas between them, `runs`, the command, and `note`, optional. The command runs from the adapter's folder, and no shell reads it. Give no row to an ability the system does not have. Where somebody will look for it, give it a row with an empty `runs`, and say in `note` why it cannot and what a person can do in its place.
 
 ### What a program is asked and what it prints
 
@@ -119,6 +119,43 @@ The workflow library is written in Cursor's names, and its own Claude Code doc, 
 - `## Capabilities` has one row per capability: `capability`, `has` (`yes` or `no`) and `skip`, the reason a skip line gives when the capability is absent. A row may add columns, such as the evidence for its answer.
 - `## Names` has one row per library text: `library`, the exact text in the library, a name or a whole sentence, and `harness`, the text the harness reads in its place. An empty `harness` removes the text. A row may add `in`, the path in the library of the one file it applies to, where it wins over a row for the same text without one. A row may add `tier`, the one copy of the render it applies to: `plugin`, the copy a plugin ships, or `materialized`, the copy a host holds. There it wins over a row for the same text without one, so each copy can name what registers it, such as an agent a plugin scopes to its own name and one a host registers by its own. A cell holds the exact text, so a name that includes its backticks is written in a double fence, as ``` `` `Task` `` ```. A row may add other columns, such as its evidence.
 
+### Its agents
+
+`python3 .substrate/substrate agent` starts an agent, sends it a prompt, stops it and says how it is. It knows no harness by name, so a harness of your own needs only these programs, whose type in `of` is `agent`. Write them, save answers and name the adapter as "A system that holds things" says.
+
+An agent is a thing, so `list` and `get` say how it is. Its `state` is `working`, `blocked`, which waits for a person, `done`, which waits for its next prompt, `stopped` or `failed`. Its `extra` holds the name it was started with, as in `"extra": {"as": "agent-1a2b3c4d"}`, because one whose start gave no answer is looked for by that.
+
+The other three act. Each starts once, with one line:
+
+```
+{"contract": 1, "ability": "start", "as": "agent-1a2b3c4d", "at": "/home/ada/shop", "text": "Mend the lamp.", "file": "/home/ada/shop/.substrate/agents/agent-1a2b3c4d-x1.txt"}
+{"contract": 1, "ability": "send", "id": "7c5", "at": "/home/ada/shop", "text": "Then the door.", "file": "/home/ada/shop/.substrate/agents/agent-1a2b3c4d-x2.txt"}
+{"contract": 1, "ability": "stop", "id": "7c5", "at": "/home/ada/shop"}
+```
+
+`at` is the folder the agent works in, and `file` holds the same text. Give the harness the text on its standard input, or the path of the file. Never put the text on a command line, where every user of the machine can read it. Ask for no permission that an agent started there by hand would not have.
+
+Print the agent as `get` does, with `folder` in its `extra` when the harness put its work in another folder than `at`. Then print a receipt:
+
+```
+{"id": "7c5", "type": "agent", "state": "working", "version": "4"}
+{"said": "queued", "why": "It reads it when its turn ends"}
+```
+
+| said | means |
+|---|---|
+| `delivered` | The agent has it, or has stopped. Ask the harness how the agent is before you say so, since a command can end well and do nothing |
+| `queued` | The harness took it, and does not say that the agent has it |
+| `refused` | Nothing came of it for sure, such as for an agent that is not there |
+| `cannot` | No program can do this. `do` says who can, such as an agent in the harness with a tool for it |
+| `not known` | It may have arrived. This also stands for a program that fails or takes too long |
+
+All but `delivered` need a reason in `why`. Never act a second time in one run, since an agent that is told twice may act twice.
+
+In `## Saved`, the columns `send` and `stop` hold what the receipt for an agent says in that moment, for one agent at least. A start in `before` makes the agent that is new in `after`. A try acts on the saved answers alone, and `--live` starts, tells and stops nobody.
+
+### In the manifest
+
 A manifest names the harnesses its playbooks must run under in `targets`, a list of paths beside the manifest, as the Kinds table names kind files. A host's manifest names the same way each harness, beside Claude Code, whose folder gets a copy of each kind's skill. Claude Code's folder always gets one, so a host whose manifest names no target renders `.claude/skills/` alone. A host that targets Codex also gets the workflow library rendered for it, and a router beside those skills.
 
 ## Capabilities
@@ -150,7 +187,7 @@ The same rules hold for every harness.
 
 ## The rules
 
-`adapter-abilities` fails an adapter that reaches nothing or cannot work: neither table, an ability that is not one of the three, a command that names no program in the adapter's folder, or a value above that does not read. `adapter-name-taken` fails one with the name of another, or of `files` or `git`, which are built in. `adapter-untried` fails one whose files are not those of its last run that passed. One that Substrate wrote, such as `github`, was tried before it shipped, so it needs a run only after an edit. `link-gone` fails a file that links to what its system said is not there, and no file for a link that nobody has asked about.
+`adapter-abilities` fails an adapter that reaches nothing or cannot work: neither table, an ability that is none of the above, a command that names no program in the adapter's folder, or a value above that does not read. `adapter-name-taken` fails one with the name of another, or of `files` or `git`, which are built in. `adapter-untried` fails one whose files are not those of its last run that passed. One that Substrate wrote, such as `github`, was tried before it shipped, so it needs a run only after an edit. `link-gone` fails a file that links to what its system said is not there, and no file for a link that nobody has asked about.
 
 `capability-unhandled` fails an adapter when a step of a playbook beside it needs a capability that the adapter neither has nor says how to skip: no row, a `has` that is neither `yes` nor `no`, or `no` with an empty `skip`. A target adapter that passes renders every step of the host's playbooks, so no run meets a step it cannot read. The renderer refuses what the rule refuses.
 

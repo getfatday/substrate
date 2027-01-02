@@ -6,7 +6,8 @@
 CHECKS holds the whole test, once, for the adapters that are built in too (tests/contract/test_adapters.py). A check asks
 an adapter in a moment: before a change, after it, with nothing there, with a part that did not come, and with nothing
 that answers. A Bench says how to get an adapter into each, and what is there then. Saved answers hold the moments of a
-system nobody may change for a test.
+system nobody may change for a test. An adapter that starts agents, sends them prompts or stops them does so on those
+alone, and never with `--live`, where it would spend somebody's money.
 
 A check holds, fails with what the adapter answered, or is skipped for a reason: the adapter has no such ability, or its
 typed file says why the moment never comes. A run with a failure is not written down. `check` refuses an adapter with no
@@ -26,7 +27,7 @@ from datetime import date
 from pathlib import Path
 
 from . import parts, systems
-from .adapter import ABILITIES, Adapter, Answer, Event, Said, one_line
+from .adapter import ACTS, ASKS, STATES, Adapter, Answer, Event, Receipt, Said, Sent, one_line
 from .bind import beside, display
 from .program import Program
 from .systems import System, Thing
@@ -86,6 +87,7 @@ class Bench:
 class Check:
     run: Callable[[Bench], None]
     needs: tuple[str, ...]  # abilities
+    acts: bool  # whether it is about what an adapter does to an agent, which most systems have none of
     live: bool  # whether a real system can be asked it, where nothing may be changed and nobody wrote down what is there
 
     @property
@@ -96,9 +98,9 @@ class Check:
 CHECKS: dict[str, Check] = {}
 
 
-def check(*needs: str, live: bool = False):
+def check(*needs: str, acts: bool = False, live: bool = False):
     def keep(f: Callable[[Bench], None]) -> Callable[[Bench], None]:
-        CHECKS[f.__name__] = Check(f, needs, live)
+        CHECKS[f.__name__] = Check(f, needs, acts, live)
         return f
     return keep
 
@@ -304,14 +306,78 @@ def a_bookmark_the_system_does_not_know_is_not_known(b: Bench) -> None:
     _is(b.at("before").changes("no-such-bookmark"), Said.NOT_KNOWN, do="It was asked what came after `no-such-bookmark`. Say `not known`, and that there is no such bookmark")
 
 
+def _act(adapter: Adapter, act: str, id: str) -> Receipt:
+    """One act, on saved answers alone, so no agent reads the prompt."""
+    text = "Count the chairs."
+    with tempfile.TemporaryDirectory(prefix="substrate-act-") as at:
+        (file := Path(at) / "prompt.txt").write_text(text, encoding="utf-8")
+        return adapter.start(text, "agent-0", at, str(file)) if act == "start" else adapter.send(id, text, at, str(file)) if act == "send" else adapter.stop(id, at)
+
+
+def _acts(b: Bench, *of: str) -> list[str]:
+    """Those of these acts that the adapter has. One at least."""
+    if not (has := [a for a in of if a in b.at("before").can()]):
+        raise Skipped(f"{b.at('before').name} has no {' and no '.join(f'`{a}`' for a in of)}")
+    return has
+
+
+def _receipt(receipt: Receipt) -> str:
+    return f"it said `{receipt.said.value}`" + (f", with {receipt.agent.id}" if receipt.agent else "") + (f". Its reason: {receipt.why}" if receipt.why else "")
+
+
+@check("start", acts=True)
+def a_start_names_an_agent_that_is_there_after_it(b: Bench) -> None:
+    new, receipt = b.ids("start", "new"), _act(b.at("before"), "start", "")
+    if not receipt.took or receipt.agent is None or receipt.agent.id not in new:
+        raise Fails(f"asked to start an agent, {_receipt(receipt)}", f"Say `delivered` or `queued`, with the agent it started. The Saved table has {', '.join(new)} as new in `after`")
+
+
+@check(acts=True)
+def each_receipt_is_the_one_written_down(b: Bench) -> None:
+    for act in _acts(b, "send", "stop"):
+        want = [(moment, t.id, getattr(t, act)) for moment in ("before", "after") for t in b.there(act, moment).values() if getattr(t, act)]
+        if not want:
+            raise Fails(f"the Saved table does not say what a `{act}` comes to", f"Give it a column `{act}`, and write there what the receipt says for one agent at least")
+        for moment, id, said in want:
+            receipt = _act(b.at(moment), act, id)
+            if receipt.said.value != said:
+                raise Fails(f"{moment} the change, asked to `{act}` to {id}, {_receipt(receipt)}", f"The Saved table has `{said}`. Mend the one that is wrong")
+
+
+@check(acts=True)
+def an_agent_that_is_not_there_gets_nothing(b: Bench) -> None:
+    for act in _acts(b, "send", "stop"):
+        if (receipt := _act(b.at("before"), act, "no-such-agent")).said is not Sent.REFUSED:
+            raise Fails(f"asked to `{act}` to `no-such-agent`, {_receipt(receipt)}", "Say `refused`, and that there is no such agent")
+
+
+@check(acts=True)
+def an_act_nobody_answered_is_not_told_as_done(b: Bench) -> None:
+    for act in _acts(b, *ACTS):
+        if (receipt := _act(b.at("down"), act, next(iter(b.there(act, "before")), "x"))).took:
+            raise Fails(f"asked to `{act}`, {_receipt(receipt)}", "When the system does not answer, say `not known`, and why. Say `refused` only when nothing can have come of it")
+
+
+@check("start", "get", acts=True)
+def an_agent_is_in_a_state_that_has_a_word_here(b: Bench) -> None:
+    for moment in ("before", "after"):
+        for id, answer in b.at(moment).get(*b.there("start", moment)).items():
+            state = answer.found[0].state if answer.found else ""
+            if state not in STATES:
+                raise Fails(f"{moment} the change, it gave {id} the state `{state}`", f"Say {', '.join(STATES[:-1])} or {STATES[-1]}, so that a command knows how an agent is, whichever harness it is in")
+
+
 @check(live=True)
 def an_ability_it_lacks_answers_cannot(b: Bench) -> None:
     adapter = b.at("before")
     asked = {"list": lambda: adapter.list(*b.types.get("list", ())), "get": lambda: adapter.get("x")["x"], "changes": lambda: adapter.changes("")}
-    for ability in ABILITIES:
+    for ability in ASKS:
         answer = asked[ability]()
         if (answer.said is Said.CANNOT) != (ability not in adapter.can()):
             raise Fails(f"asked to `{ability}`, {_shown(answer)}", "Say `cannot` for an ability the system does not have, and for no other")
+    for act in ACTS:  # one that it has would act, so only one that it lacks is asked
+        if act not in adapter.can() and (receipt := _act(adapter, act, "x")).said is not Sent.CANNOT:
+            raise Fails(f"asked to `{act}`, {_receipt(receipt)}", "Say `cannot` for an ability the system does not have")
 
 
 @check(live=True)
@@ -419,10 +485,12 @@ def main(argv: list[str]) -> int:
     if faults:
         print("\n".join(["substrate try: nothing was started, since there is something to mend first", *(f"  {v.file}: {v.message}. Fix: {v.fix_hint}." for v in faults)]), file=sys.stderr)
         return 2
+    acts = bool(system.abilities.keys() & {*ACTS})
+    names = [n for n, c in CHECKS.items() if acts or not c.acts]
     print(f"{system.name}, on its saved answers in {display(system.folder, root)}/saved/")
     files = systems.hashes(root, system)  # before the run, which may write files of its own
     with on_saved(system) as bench:
-        failed = run(bench, list(CHECKS))
+        failed = run(bench, names)
     book = parts.Book.beside(manifest)
     kept = {path: row for path, row in book.adapters.items() if path in named and path != system.path}
     if not failed:
@@ -442,8 +510,8 @@ def main(argv: list[str]) -> int:
         if listed.said is Said.NOT_KNOWN:
             print("  So nothing more was asked of it.")
             return 1
-    wrong = run(bench, [n for n, c in CHECKS.items() if c.live])
-    print(f"The other {sum(not c.live for c in CHECKS.values())} need a system that changes, is empty or does not answer, so they ran on the saved answers alone.")
+    wrong = run(bench, [n for n in names if CHECKS[n].live])
+    print(f"The other {sum(not CHECKS[n].live for n in names)} need a system that changes, is empty or does not answer, so they ran on the saved answers alone." + " No agent was started, told anything or stopped." * acts)
     return 1 if failed or wrong else 0
 
 

@@ -122,8 +122,8 @@ def main(argv: list[str]) -> int:
             mine = [g.id for g in given if g.system is s]
             if given and not mine:
                 continue
-            faults = _faults(s, report, display(beside(manifest, "tested.json"), root))
-            asked[s.name] = Asked(before.record(s), before.record(s), lines=faults, silent=True) if faults else _ask(s, before, linked.get(s.name, {}), when, mine)
+            wrong = faults(s, report, display(beside(manifest, "tested.json"), root))
+            asked[s.name] = Asked(before.record(s), before.record(s), lines=wrong, silent=True) if wrong else _ask(s, before, linked.get(s.name, {}), when, mine)
         found = [seen for s in chosen if s.name in asked for seen in _found(s, before, asked[s.name], linked.get(s.name, {}))]
     after = before.having({name: a.record for name, a in asked.items()})
     then = cli.check(root, manifest, told=after)
@@ -157,11 +157,11 @@ def _spare(heard: Heard, report) -> str:
     return "".join(f" {s.path} holds {len(count[s.name])} that {'is' if len(count[s.name]) == 1 else 'are'} here: add the row `{row(s)}` at the top of `## Collections`." for s in others.systems if s.name in count)
 
 
-def _faults(s: System, report, record: str) -> list[str]:
+def faults(s: System, report, record: str) -> list[str]:
     """Why an adapter is not run: what `check` has against it, and how to mend each."""
     folder = s.path.removesuffix(".md") + "/"
-    faults = [v for v in report.violations if v.file in (s.path, record) or v.file.startswith(folder)]
-    return [f"{s.name}: not asked, since there is something to mend first.", *(f"  {v.file}: {v.message}. Fix: {v.fix_hint}." for v in faults)] if faults else []
+    wrong = [v for v in report.violations if v.file in (s.path, record) or v.file.startswith(folder)]
+    return [f"{s.name}: not asked, since there is something to mend first.", *(f"  {v.file}: {v.message}. Fix: {v.fix_hint}." for v in wrong)] if wrong else []
 
 
 # ---------------------------------------------------------------- what the systems say

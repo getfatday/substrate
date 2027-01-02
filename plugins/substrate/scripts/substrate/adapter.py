@@ -1,18 +1,23 @@
 """What a system can be asked and what it answers, so that a command never learns which system answered.
 
 A system is anything that holds things: the files of a folder (files.py), what a repository's commits hold (git.py), a
-tracker on the web. An adapter is how Substrate reaches one system, and it has up to three abilities:
+tracker on the web. An adapter is how Substrate reaches one system. What it can do is its abilities, and three of them ask:
 
     list(*types)     the things of those types, and the bookmark `changes` goes on from
     get(*ids)        what each of these says, with an answer for each id
     changes(since)   what changed since a bookmark, and the next bookmark
 
 Those two adapters are built in. A repository adds others as files of the type `adapter` (systems.py), whose abilities
-are programs (program.py). A harness is the system where agents live, and its adapter says how it reads the workflow
-library (harness.py).
+are programs (program.py). A harness is the system where agents live. Its adapter says how it reads the workflow library
+(harness.py), and it may have three abilities that act. An agent is a thing of its system, so `get` says how it is.
+
+    start(text)      an agent that has this text as its first prompt
+    send(id, text)   the text, as the next prompt of an agent
+    stop(id)         the end of what an agent is doing
 
 Nothing found and nothing known look alike and mean opposite things, so each answer says which it is (Said). Nothing is
-there only when the answer is `all` or `not there`. try_adapter.py holds every adapter to this.
+there only when the answer is `all` or `not there`. An act has a receipt for the same reason (Receipt), since a message
+that was lost and one that arrived look alike to whoever sent it. try_adapter.py holds every adapter to both.
 """
 from __future__ import annotations
 
@@ -22,7 +27,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Generic, TypeVar
 
-ABILITIES = ("list", "get", "changes")
+ASKS = ("list", "get", "changes")
+ACTS = ("start", "send", "stop")
+ABILITIES = ASKS + ACTS
+STATES = ("working", "blocked", "done", "stopped", "failed")  # how an agent can be. A blocked one waits for a person, and a done one for its next prompt
 
 
 class Said(enum.Enum):
@@ -31,6 +39,14 @@ class Said(enum.Enum):
     NOT_THERE = "not there"  # the system looked, and the thing is not in it
     CANNOT = "cannot"  # the system has no such ability
     NOT_KNOWN = "not known"  # the system could not look, and `why` says what stood in the way
+
+
+class Sent(enum.Enum):
+    DELIVERED = "delivered"  # the agent has it, or has stopped
+    QUEUED = "queued"  # the harness took it, and does not say yet that the agent has it
+    REFUSED = "refused"  # the agent surely did not get it, and `why` says what stood in the way
+    CANNOT = "cannot"  # no program can do this there. `do` may say who can
+    NOT_KNOWN = "not known"  # it may have arrived or not. Nothing sends it again by itself, since an agent told twice may act twice
 
 
 class NoAnswer(Exception):
@@ -102,6 +118,24 @@ class Answer(Generic[Found]):
         return self.found
 
 
+@dataclass(frozen=True)
+class Receipt:
+    """What became of one act."""
+
+    said: Sent
+    agent: Item | None = None  # the agent that has it now. After `send` it may be a copy with an id of its own
+    why: str = ""  # for a person to read
+    do: str = ""  # what whoever asked can do in its place, in words a person or an agent can follow
+
+    def __post_init__(self) -> None:
+        if not self.why and self.said is not Sent.DELIVERED:
+            raise ValueError(f"a receipt of `{self.said.value}` says why")
+
+    @property
+    def took(self) -> bool:
+        return self.said in (Sent.DELIVERED, Sent.QUEUED)
+
+
 class Adapter:
     """One system. An adapter writes the abilities its system has, and the rest answer `cannot`."""
 
@@ -120,5 +154,19 @@ class Adapter:
     def changes(self, since: str) -> Answer[Event]:
         return self._cannot("changes")
 
+    def start(self, text: str, name: str, at: str, file: str) -> Receipt:
+        """An agent in the folder `at` whose first prompt is `text`, which `file` holds too. `name` is one the agent can be
+        found by when no answer comes."""
+        return self._never("start")
+
+    def send(self, id: str, text: str, at: str, file: str) -> Receipt:
+        return self._never("send")
+
+    def stop(self, id: str, at: str) -> Receipt:
+        return self._never("stop")
+
     def _cannot(self, ability: str) -> Answer:
         return Answer(Said.CANNOT, why=f"{self.name} has no `{ability}`")
+
+    def _never(self, act: str) -> Receipt:
+        return Receipt(Sent.CANNOT, why=self._cannot(act).why)

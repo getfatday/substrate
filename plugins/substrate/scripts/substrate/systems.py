@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import git, provenance
-from .adapter import ABILITIES
+from .adapter import ABILITIES, ACTS, Sent
 from .model import Instance, Kind, Manifest, Rule, Violation
 
 KIND = "adapter"
@@ -29,6 +29,7 @@ CONTRACT = 1  # the form of question and answer that a program speaks (program.p
 WAIT = 30  # the seconds a program has, where its file names none
 TAKEN = ("files", "git")  # the adapters that are built in
 MOMENTS = ("before", "after", "empty", "part")  # a folder of saved answers each
+RECEIPTS = tuple(s.value for s in Sent)
 MEANS = ("done", "given up")  # what a state says to whoever waits for the thing. One that says neither is still going
 ENV = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\??")
 RULES = {"adapter-untried": Rule("An adapter with programs has a passing run of its present text.", "A change to one can turn a system that does not answer into one with nothing in it, and nobody would see it.")}
@@ -48,6 +49,8 @@ class Thing:
     type: str
     text: str | None  # None where nobody wrote down what it says
     state: str | None = None  # the same
+    send: str | None = field(default=None, compare=False)  # for an agent, what the receipt says of a message to it then. Nobody has to write it down
+    stop: str | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -56,6 +59,7 @@ class System:
     path: str  # its typed file, from the root
     file: Path
     abilities: Mapping[str, Ability]
+    cannot: Mapping[str, str] = field(default_factory=dict)  # by ability, why it has none, where its file says so
     keys: tuple[str, ...] = ()  # the variables its programs need, by name
     may: tuple[str, ...] = ()  # those they read where they are set, and can do without
     wait: int = WAIT
@@ -79,14 +83,14 @@ Wrong = list[tuple[str, str]]  # each thing that is wrong, and how to mend it
 def read(inst: Instance) -> tuple[System, Wrong]:
     """The system a typed file describes, and each thing wrong with what the file says."""
     f, wrong = inst.fields, []
-    abilities = _abilities(f.get("abilities"), inst.file.with_suffix(""), wrong)
+    abilities, cannot = _abilities(f.get("abilities"), inst.file.with_suffix(""), wrong)
     types = {t for a in abilities.values() for t in a.of}
     things, notes = _saved(f.get("saved"), types, wrong)
     states = _states(f.get("states"), types, things, wrong)
     links = _links(f["links"], abilities, states, wrong) if "links" in f else None
     keys, wait = f.get("keys"), f.get("wait", WAIT)
     keys = tuple(map(str, keys)) if isinstance(keys, list) else ()
-    if f.get("abilities"):
+    if abilities:
         if f.get("contract") != CONTRACT:
             wrong.append((f"`contract` is {f.get('contract', 'not there')}", f"write `contract: {CONTRACT}`, the form of question and answer this Substrate speaks"))
         if inst.id != inst.file.stem:
@@ -95,7 +99,7 @@ def read(inst: Instance) -> tuple[System, Wrong]:
             wrong.append((f"number {bad} of its `keys` is no name of an environment variable", "write the name alone, such as TICKETS_TOKEN, or TICKETS_TOKEN? for one it can do without, and never the key itself"))
         if not isinstance(wait, int) or wait < 1:
             wrong.append((f"`wait` is {wait}", "give the seconds a program has, 1 or more"))
-    return System(inst.id, inst.path, inst.file, abilities, tuple(k for k in keys if k[-1:] != "?"), tuple(k[:-1] for k in keys if k[-1:] == "?"), wait, things, notes, links, states), wrong
+    return System(inst.id, inst.path, inst.file, abilities, cannot, tuple(k for k in keys if k[-1:] != "?"), tuple(k[:-1] for k in keys if k[-1:] == "?"), wait, things, notes, links, states), wrong
 
 
 def _links(pattern: object, abilities: Collection[str], states: Mapping[tuple[str, str], str], wrong: Wrong) -> re.Pattern[str] | None:
@@ -134,20 +138,29 @@ def _states(table: object, types: Collection[str], things: Mapping[str, tuple[Th
     return out
 
 
-def _abilities(table: object, folder: Path, wrong: Wrong) -> dict[str, Ability]:
+def _abilities(table: object, folder: Path, wrong: Wrong) -> tuple[dict[str, Ability], dict[str, str]]:
+    """The abilities with a program, and why there is none for each row that names no program."""
     out: dict[str, Ability] = {}
+    cannot: dict[str, str] = {}
     for row in _rows(table, "Abilities", ("ability", "of", "runs"), wrong):
         name, of = row["ability"], tuple(t.strip() for t in row["of"].split(",") if t.strip())
         if name not in ABILITIES:
             wrong.append((f"`{name}` is no ability", f"use {', '.join(ABILITIES[:-1])} or {ABILITIES[-1]}"))
-        elif name in out:
+        elif name in out or name in cannot:
             wrong.append((f"`{name}` has two rows", "keep one, and list its types in `of` with commas between them"))
         if not of:
             wrong.append((f"`{name}` does not say what it is of", "name the types of things it is about in `of`, such as ticket"))
+        if not row["runs"]:
+            cannot[name] = row.get("note", "")
+            if not cannot[name]:
+                wrong.append((f"`{name}` has no `runs`, and does not say why", "name its program, or say in `note` why the system cannot"))
+            continue
         out.setdefault(name, Ability(of, _command(row["runs"], name, folder, wrong)))
     if "changes" in out and "list" not in out:
         wrong.append(("it has `changes` and no `list`", "add `list`, whose answer holds the first bookmark"))
-    return out
+    if act := next((a for a in ACTS if a in out and not {"list", "get"} <= out.keys()), None):
+        wrong.append((f"it has `{act}` and not both `list` and `get`", "add them. `get` says how an agent is, and `list` finds one whose start gave no answer"))
+    return out, cannot
 
 
 def _command(runs: str, ability: str, folder: Path, wrong: Wrong) -> tuple[str, ...]:
@@ -181,7 +194,11 @@ def _saved(table: object, types: Collection[str], wrong: Wrong) -> tuple[dict[st
         elif row["of"] not in types:
             wrong.append((f"the Saved table says `{id}` is a `{row['of']}`, and no ability is of that", "write one of the types an `of` names"))
         else:
-            things[moment] += (Thing(id, row["of"], row["text"], row.get("state") or None),)
+            acts = {act: row.get(act) or None for act in ("send", "stop")}
+            for act, said in acts.items():
+                if said and said not in RECEIPTS:
+                    wrong.append((f"the Saved table says `{act}` to `{id}` is `{said}`", f"write {', '.join(RECEIPTS[:-1])} or {RECEIPTS[-1]}"))
+            things[moment] += (Thing(id, row["of"], row["text"], row.get("state") or None, **acts),)
     return things, notes
 
 
@@ -209,8 +226,8 @@ def problems(inst: Instance, target: bool) -> Wrong:
 
 
 def typed(kinds: Mapping[str, Kind], instances: Iterable[Instance]) -> list[System]:
-    """Each system a file of type `adapter` describes, whether the manifest names it or not."""
-    return [read(i)[0] for i in instances if i.fields.get("abilities") and (k := kinds.get(i.kind)) and k.is_a(KIND)]
+    """Each system a file of type `adapter` describes with a program to reach it, whether the manifest names it or not."""
+    return [s for i in instances if i.fields.get("abilities") and (k := kinds.get(i.kind)) and k.is_a(KIND) and (s := read(i)[0]).abilities]
 
 
 def named(manifest: Manifest, system: System) -> bool:

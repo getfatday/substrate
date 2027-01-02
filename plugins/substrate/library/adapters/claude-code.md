@@ -4,6 +4,9 @@ description: How Claude Code runs the workflow library. It has every capability 
 harness: Claude Code
 verbatim: ["docs/harness/**"]
 skills: .claude/skills
+contract: 1
+keys: [ANTHROPIC_API_KEY?, ANTHROPIC_AUTH_TOKEN?, ANTHROPIC_BASE_URL?, CLAUDE_CODE_OAUTH_TOKEN?, CLAUDE_CONFIG_DIR?]
+wait: 150
 ---
 
 # Claude Code
@@ -24,6 +27,39 @@ A row that says `yes` still gives a skip line. Each of these capabilities can be
 | scheduled-tasks | yes | This session cannot schedule a prompt, so check again by hand at each point the step names | The `/loop` bundled skill and the `CronCreate` tool, both off under `CLAUDE_CODE_DISABLE_CRON=1`. 2.1.353 lists `loop`, `CronCreate`, `CronList` and `CronDelete`. Cloud scheduled tasks run without a session. |
 | automations | yes | This session cannot schedule a prompt or wake on an event, so leave a placeholder for anything a later step needs from this one, such as a URL or a key, and name it here | The equivalent of a Cursor Automation: a scheduled task wakes a session on a schedule, through the `/loop` bundled skill, the `CronCreate` tool or a cloud scheduled task, and a PR activity event wakes it on a pull request's comments, reviews and CI results. A key a routine would ask for with `SendToUser` goes into the environment's secret store, never the chat. 2.1.353 lists `loop`, `CronCreate` and `ScheduleWakeup`. The library's doc skipped these; the owner's amendment to the parity plan replaces each skip with its equivalent. |
 | review-bot | yes | This session cannot run a review bot. Bot comments on a GitHub PR are ordinary review threads, so triage them with the step's forge command | The equivalent of Bugbot: the `code-review` bundled skill reviews a diff or a PR, and `--comment` posts its findings as inline PR comments. Bugbot's own comments, and the skill's, are review threads that `gh api` reads and answers. 2.1.353 lists `code-review`. Claude Code's hosted Code Review runs only on Team and Enterprise plans, after setup. |
+
+## Abilities
+
+What a program outside a session can do with Claude Code's background sessions, through the `claude` command. Read on 2027-01-02 from `claude --help` of 2.1.358 and the docs at code.claude.com: agent-view, sessions, errors and cross-session-messaging. On the same day one real session was started, told more once it was done, and stopped. It kept its id, and a prompt sent while it worked was not taken.
+
+| ability | of | runs | note |
+|---|---|---|---|
+| list | agent | `python3 claude.py` | `claude agents --json --all`, without the sessions in a terminal. They have no id that a command takes |
+| get | agent | `python3 claude.py` | the same list |
+| start | agent | `python3 claude.py` | `claude --bg --name NAME "..."`. It asks for no permission mode, so the session gets the one that a new session in that folder has. In a folder nobody has trusted, Claude Code starts nothing. It gets `PATH`, `HOME`, the language and proxy settings, and those of `keys` that are set. Put any other variable it needs into `env` in Claude Code's settings |
+| send | agent | `python3 claude.py` | `claude --resume SESSION --bg "..."`, once the session has ended its turn. While its process lives Claude Code would start a copy, so `claude stop` comes first |
+| stop | agent | `python3 claude.py` | `claude stop ID`. What the session runs in the background may go on, and `claude rm ID` ends that too |
+
+- `--bg` takes its prompt as an argument and no other way, and every user of the machine can read those. So the session gets the path of a file with the prompt.
+- No command gives a prompt to a session that is working. The `SendMessage` tool does, for an agent in another session, and so does a person who attaches to it. So `send` answers `cannot` and says this.
+- A background session may make a work tree of its own, under `.claude/worktrees/`, and commit its work there on a branch. The one that was started did. `claude agents` names that folder only while the session's process lives.
+- `claude -p` starts one too and is not used. It skips the question whether the folder is trusted, and it ends with its answer, so nobody can stop it by an id.
+
+## Saved
+
+Written in the form of the docs, with sessions that somebody made up.
+
+| moment | id | of | text | state | send | stop | note |
+|---|---|---|---|---|---|---|---|
+| before | 7c5dcf5d | agent | agent-5e0c11aa | working | cannot | delivered | |
+| before | a91b03e7 | agent | agent-90fb27cd | done | delivered | delivered | Its process has ended |
+| before | c04e77b2 | agent | agent-3d21f6b8 | blocked | cannot | delivered | |
+| before | 3be1f920 | agent | agent-c8807e14 | failed | refused | delivered | Its folder is no longer trusted |
+| after | 7c5dcf5d | agent | agent-5e0c11aa | done | delivered | delivered | It goes on in a copy |
+| after | a91b03e7 | agent | agent-90fb27cd | done | | | |
+| after | 3be1f920 | agent | agent-c8807e14 | failed | | | |
+| after | e15a6d08 | agent | agent-0 | working | cannot | | |
+| part | | | | | | | The command prints the whole list or none |
 
 ## Equivalents
 

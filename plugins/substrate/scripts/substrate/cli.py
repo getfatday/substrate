@@ -13,6 +13,7 @@
 `python3 -m scripts.substrate.cli parts [PATH...] [--words | --tested WHERE | --same WHY]`  (parts.py)
 `python3 -m scripts.substrate.cli try NAME [--live]`                                     (try_adapter.py)
 `python3 -m scripts.substrate.cli hear [NAME] [--event FILE [--live]] [--json]`          (hear.py)
+`python3 -m scripts.substrate.cli agent [ID] | start [FILE] | send ID [FILE] | stop ID`   (agent.py)
 `python3 -m scripts.substrate.cli inherit --marker FILE --portfolio ROOT [...]`           (inherit.py)
 
 `check` prints one line per violation (file, rule id, message, fix hint), then one per note, a
@@ -40,6 +41,8 @@ manifest's target adapters reads it, a folder per target beside the manifest (re
 refuses an adapter with no passing run of its present text, and starts none of its programs (systems.py).
 `hear` starts them on the systems themselves, about the things the files link to and those of each type a row binds to a
 system, and writes down what each said. No other command asks: `check`, `parts`, `changed` and `plan` read that (heard.py).
+`agent` starts an agent, sends it a prompt, stops it and says how it is, in whichever harness the manifest names. Only a
+person or an agent types it. Nothing of Substrate's runs it.
 `guard` reads its folder from CLAUDE_PROJECT_DIR, as Claude Code sets it for a hook, else the current
 folder.
 """
@@ -73,6 +76,7 @@ COMMANDS = {
     "parts": "show how the types, their skills, playbooks and files fit together, what each part is, and which texts to try again",
     "try": "hold an adapter to what every adapter must do, on its saved answers, and write down that it did",
     "hear": "ask the systems the manifest names what is there, or take an event, and say what changed and what that sets off",
+    "agent": "start an agent, send it a prompt, stop it, and say how each one is, in whichever harness the manifest names",
     "changed": "show what differs from a commit, and what each difference sets off",
 }
 
@@ -283,6 +287,10 @@ def main(argv: list[str] | None = None) -> int:
         from . import hear  # the same
 
         return hear.main(argv[1:])
+    if argv[:1] == ["agent"]:
+        from . import agent  # the same
+
+        return agent.main(argv[1:])
     parser = argparse.ArgumentParser(prog="substrate", description="Check a repository's files against their kinds.")
     sub = parser.add_subparsers(dest="command", required=True)
     host = argparse.ArgumentParser(add_help=False)

@@ -1,0 +1,342 @@
+{
+ "agents": [
+  {
+   "cwd": "/home/ada/shop",
+   "kind": "interactive",
+   "startedAt": 1798840000000,
+   "pid": 3900,
+   "sessionId": "9d2b7c60-4e15-4a8b-9c3f-10f2e6b7a845",
+   "name": "shop-3f",
+   "status": "idle"
+  },
+  {
+   "id": "7c5dcf5d",
+   "cwd": "/home/ada/shop",
+   "kind": "background",
+   "startedAt": 1798858800000,
+   "sessionId": "1f0e2c9a-6d0b-4c11-9f39-2a77c1d4e8b5",
+   "name": "agent-5e0c11aa",
+   "state": "working",
+   "pid": 4121,
+   "status": "busy"
+  },
+  {
+   "id": "a91b03e7",
+   "cwd": "/home/ada/shop",
+   "kind": "background",
+   "startedAt": 1798855200000,
+   "sessionId": "52c8d1f4-03be-4f0a-8a5e-7e19b0c6d2f3",
+   "name": "agent-90fb27cd",
+   "state": "done"
+  },
+  {
+   "id": "c04e77b2",
+   "cwd": "/home/ada/shop",
+   "kind": "background",
+   "startedAt": 1798851600000,
+   "sessionId": "e7a9405b-9c1d-4b7e-b2b0-61d3f8a7c590",
+   "name": "agent-3d21f6b8",
+   "state": "blocked",
+   "pid": 4077,
+   "status": "waiting",
+   "waitingFor": "permission prompt"
+  },
+  {
+   "id": "3be1f920",
+   "cwd": "/home/ada/shop",
+   "kind": "background",
+   "startedAt": 1798848000000,
+   "sessionId": "0b6fd8e2-71aa-4c39-8f4d-95c2a0e37d18",
+   "name": "agent-c8807e14",
+   "state": "failed"
+  }
+ ],
+ "--bg --name": {
+  "code": 0,
+  "said": "backgrounded · e15a6d08 · agent-0\n  claude agents             list sessions\n  claude attach e15a6d08    open in this terminal\n  claude logs e15a6d08      show recent output\n  claude stop e15a6d08      stop this session\n",
+  "agents": [
+   {
+    "id": "e15a6d08",
+    "cwd": "/home/ada/shop",
+    "kind": "background",
+    "startedAt": 1798862400000,
+    "sessionId": "c3f1b7a4-5d92-4e60-a7c8-2b9e04d6f135",
+    "name": "agent-0",
+    "state": "working",
+    "pid": 4460,
+    "status": "busy"
+   },
+   {
+    "cwd": "/home/ada/shop",
+    "kind": "interactive",
+    "startedAt": 1798840000000,
+    "pid": 3900,
+    "sessionId": "9d2b7c60-4e15-4a8b-9c3f-10f2e6b7a845",
+    "name": "shop-3f",
+    "status": "idle"
+   },
+   {
+    "id": "7c5dcf5d",
+    "cwd": "/home/ada/shop",
+    "kind": "background",
+    "startedAt": 1798858800000,
+    "sessionId": "1f0e2c9a-6d0b-4c11-9f39-2a77c1d4e8b5",
+    "name": "agent-5e0c11aa",
+    "state": "working",
+    "pid": 4121,
+    "status": "busy"
+   },
+   {
+    "id": "a91b03e7",
+    "cwd": "/home/ada/shop",
+    "kind": "background",
+    "startedAt": 1798855200000,
+    "sessionId": "52c8d1f4-03be-4f0a-8a5e-7e19b0c6d2f3",
+    "name": "agent-90fb27cd",
+    "state": "done"
+   },
+   {
+    "id": "c04e77b2",
+    "cwd": "/home/ada/shop",
+    "kind": "background",
+    "startedAt": 1798851600000,
+    "sessionId": "e7a9405b-9c1d-4b7e-b2b0-61d3f8a7c590",
+    "name": "agent-3d21f6b8",
+    "state": "blocked",
+    "pid": 4077,
+    "status": "waiting",
+    "waitingFor": "permission prompt"
+   },
+   {
+    "id": "3be1f920",
+    "cwd": "/home/ada/shop",
+    "kind": "background",
+    "startedAt": 1798848000000,
+    "sessionId": "0b6fd8e2-71aa-4c39-8f4d-95c2a0e37d18",
+    "name": "agent-c8807e14",
+    "state": "failed"
+   }
+  ]
+ },
+ "--resume 52c8d1f4-03be-4f0a-8a5e-7e19b0c6d2f3": {
+  "code": 0,
+  "said": "backgrounded · a91b03e7 · agent-90fb27cd\n  claude agents             list sessions\n  claude attach a91b03e7    open in this terminal\n  claude logs a91b03e7      show recent output\n  claude stop a91b03e7      stop this session\n",
+  "agents": [
+   {
+    "cwd": "/home/ada/shop",
+    "kind": "interactive",
+    "startedAt": 1798840000000,
+    "pid": 3900,
+    "sessionId": "9d2b7c60-4e15-4a8b-9c3f-10f2e6b7a845",
+    "name": "shop-3f",
+    "status": "idle"
+   },
+   {
+    "id": "7c5dcf5d",
+    "cwd": "/home/ada/shop",
+    "kind": "background",
+    "startedAt": 1798858800000,
+    "sessionId": "1f0e2c9a-6d0b-4c11-9f39-2a77c1d4e8b5",
+    "name": "agent-5e0c11aa",
+    "state": "working",
+    "pid": 4121,
+    "status": "busy"
+   },
+   {
+    "id": "a91b03e7",
+    "cwd": "/home/ada/shop",
+    "kind": "background",
+    "startedAt": 1798855200000,
+    "sessionId": "52c8d1f4-03be-4f0a-8a5e-7e19b0c6d2f3",
+    "name": "agent-90fb27cd",
+    "state": "working",
+    "pid": 4502,
+    "status": "busy"
+   },
+   {
+    "id": "c04e77b2",
+    "cwd": "/home/ada/shop",
+    "kind": "background",
+    "startedAt": 1798851600000,
+    "sessionId": "e7a9405b-9c1d-4b7e-b2b0-61d3f8a7c590",
+    "name": "agent-3d21f6b8",
+    "state": "blocked",
+    "pid": 4077,
+    "status": "waiting",
+    "waitingFor": "permission prompt"
+   },
+   {
+    "id": "3be1f920",
+    "cwd": "/home/ada/shop",
+    "kind": "background",
+    "startedAt": 1798848000000,
+    "sessionId": "0b6fd8e2-71aa-4c39-8f4d-95c2a0e37d18",
+    "name": "agent-c8807e14",
+    "state": "failed"
+   }
+  ]
+ },
+ "--resume 0b6fd8e2-71aa-4c39-8f4d-95c2a0e37d18": {
+  "code": 1,
+  "said": "Workspace not trusted. Run `claude` in /home/ada/shop once and accept the trust prompt, then retry.",
+  "agents": [
+   {
+    "cwd": "/home/ada/shop",
+    "kind": "interactive",
+    "startedAt": 1798840000000,
+    "pid": 3900,
+    "sessionId": "9d2b7c60-4e15-4a8b-9c3f-10f2e6b7a845",
+    "name": "shop-3f",
+    "status": "idle"
+   },
+   {
+    "id": "7c5dcf5d",
+    "cwd": "/home/ada/shop",
+    "kind": "background",
+    "startedAt": 1798858800000,
+    "sessionId": "1f0e2c9a-6d0b-4c11-9f39-2a77c1d4e8b5",
+    "name": "agent-5e0c11aa",
+    "state": "working",
+    "pid": 4121,
+    "status": "busy"
+   },
+   {
+    "id": "a91b03e7",
+    "cwd": "/home/ada/shop",
+    "kind": "background",
+    "startedAt": 1798855200000,
+    "sessionId": "52c8d1f4-03be-4f0a-8a5e-7e19b0c6d2f3",
+    "name": "agent-90fb27cd",
+    "state": "done"
+   },
+   {
+    "id": "c04e77b2",
+    "cwd": "/home/ada/shop",
+    "kind": "background",
+    "startedAt": 1798851600000,
+    "sessionId": "e7a9405b-9c1d-4b7e-b2b0-61d3f8a7c590",
+    "name": "agent-3d21f6b8",
+    "state": "blocked",
+    "pid": 4077,
+    "status": "waiting",
+    "waitingFor": "permission prompt"
+   },
+   {
+    "id": "3be1f920",
+    "cwd": "/home/ada/shop",
+    "kind": "background",
+    "startedAt": 1798848000000,
+    "sessionId": "0b6fd8e2-71aa-4c39-8f4d-95c2a0e37d18",
+    "name": "agent-c8807e14",
+    "state": "failed"
+   }
+  ]
+ },
+ "stop 7c5dcf5d": {
+  "code": 0,
+  "said": "stopped 7c5dcf5d",
+  "agents": [
+   {
+    "cwd": "/home/ada/shop",
+    "kind": "interactive",
+    "startedAt": 1798840000000,
+    "pid": 3900,
+    "sessionId": "9d2b7c60-4e15-4a8b-9c3f-10f2e6b7a845",
+    "name": "shop-3f",
+    "status": "idle"
+   },
+   {
+    "id": "7c5dcf5d",
+    "cwd": "/home/ada/shop",
+    "kind": "background",
+    "startedAt": 1798858800000,
+    "sessionId": "1f0e2c9a-6d0b-4c11-9f39-2a77c1d4e8b5",
+    "name": "agent-5e0c11aa",
+    "state": "stopped"
+   },
+   {
+    "id": "a91b03e7",
+    "cwd": "/home/ada/shop",
+    "kind": "background",
+    "startedAt": 1798855200000,
+    "sessionId": "52c8d1f4-03be-4f0a-8a5e-7e19b0c6d2f3",
+    "name": "agent-90fb27cd",
+    "state": "done"
+   },
+   {
+    "id": "c04e77b2",
+    "cwd": "/home/ada/shop",
+    "kind": "background",
+    "startedAt": 1798851600000,
+    "sessionId": "e7a9405b-9c1d-4b7e-b2b0-61d3f8a7c590",
+    "name": "agent-3d21f6b8",
+    "state": "blocked",
+    "pid": 4077,
+    "status": "waiting",
+    "waitingFor": "permission prompt"
+   },
+   {
+    "id": "3be1f920",
+    "cwd": "/home/ada/shop",
+    "kind": "background",
+    "startedAt": 1798848000000,
+    "sessionId": "0b6fd8e2-71aa-4c39-8f4d-95c2a0e37d18",
+    "name": "agent-c8807e14",
+    "state": "failed"
+   }
+  ]
+ },
+ "stop c04e77b2": {
+  "code": 0,
+  "said": "stopped c04e77b2",
+  "agents": [
+   {
+    "cwd": "/home/ada/shop",
+    "kind": "interactive",
+    "startedAt": 1798840000000,
+    "pid": 3900,
+    "sessionId": "9d2b7c60-4e15-4a8b-9c3f-10f2e6b7a845",
+    "name": "shop-3f",
+    "status": "idle"
+   },
+   {
+    "id": "7c5dcf5d",
+    "cwd": "/home/ada/shop",
+    "kind": "background",
+    "startedAt": 1798858800000,
+    "sessionId": "1f0e2c9a-6d0b-4c11-9f39-2a77c1d4e8b5",
+    "name": "agent-5e0c11aa",
+    "state": "working",
+    "pid": 4121,
+    "status": "busy"
+   },
+   {
+    "id": "a91b03e7",
+    "cwd": "/home/ada/shop",
+    "kind": "background",
+    "startedAt": 1798855200000,
+    "sessionId": "52c8d1f4-03be-4f0a-8a5e-7e19b0c6d2f3",
+    "name": "agent-90fb27cd",
+    "state": "done"
+   },
+   {
+    "id": "c04e77b2",
+    "cwd": "/home/ada/shop",
+    "kind": "background",
+    "startedAt": 1798851600000,
+    "sessionId": "e7a9405b-9c1d-4b7e-b2b0-61d3f8a7c590",
+    "name": "agent-3d21f6b8",
+    "state": "stopped"
+   },
+   {
+    "id": "3be1f920",
+    "cwd": "/home/ada/shop",
+    "kind": "background",
+    "startedAt": 1798848000000,
+    "sessionId": "0b6fd8e2-71aa-4c39-8f4d-95c2a0e37d18",
+    "name": "agent-c8807e14",
+    "state": "failed"
+   }
+  ]
+ }
+}

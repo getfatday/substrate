@@ -2,6 +2,18 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:setup` in a repository that uses Substrate to bring its files up to date.
 
+## 0.27.0
+
+### New
+
+- **You can start an agent from your repository, tell it more and stop it.** Write what it should do into a file and run `python3 .substrate/substrate agent start job.md`. It prints which agent that is. `agent` lists each one that was started there and says how it is: working, blocked, done, stopped or failed. `agent send ID more.md` gives it another prompt once its turn has ended, and `agent stop ID` stops it. To turn this on for Claude Code, run an update, and then add the row `| .substrate/adapters/claude-code.md | adapter |` at the top of `## Collections` in `.substrate/manifest.md`.
+- **Each answer says whether your message arrived.** It is `delivered`, `queued`, `refused`, `cannot` or `not known`, with the reason. After `not known` nothing is sent again by itself. While an agent is working, no program can tell it anything in Claude Code, so the answer is `cannot`, with what you or another agent can do in its place.
+- **It starts an agent only when you or an agent type the command.** A started agent uses your account and costs what one you start by hand costs. It gets the permissions that one would get there, and no more. In a folder that you have not trusted in Claude Code, nothing starts.
+- **Your prompt stays out of sight of other users of the machine.** It goes into a file in `.substrate/agents/` that only you can read, and that git ignores. The agent is told to read the workflow's `worker.md` first, where your repository has it.
+- **You can connect an agent tool of your own.** Write an adapter with `start`, `send` and `stop`, in any language, and `python3 .substrate/substrate try NAME` holds it to the same tests on answers you saved. `.substrate/kinds/adapter.md` says how. Codex and Cursor cannot do this yet, and their files say why.
+- **You see where the work is.** Claude Code may do an agent's work in a separate copy of your repository, on a branch of its own. `agent ID` names that folder, also after the agent was stopped. Bringing the work over is up to you.
+- **It was tried on one real agent.** That one started, got a second prompt, and was stopped. Every other case was tested with a stand-in that behaves as the Claude Code docs say. Try it on something small first.
+
 ## 0.26.0
 
 ### Breaking changes
