@@ -1,0 +1,201 @@
+"""The things of a repository and the links between them, worked out from its files each time it is asked.
+
+A thing is a file of a type, a type itself, or a text of the workflow library a repository holds. A link is one thing
+that points at another, and `field` says how: a field of its type (`supersedes`), what its type declares (`extends`,
+`links to`, `runs`), or `names` for a mention in its text. A mention is a file link, a path, a name in code or in bold,
+a `/command`, or a playbook's title inside a sentence. Fenced code is an example and is not read.
+
+`dangling` holds the links that lead nowhere. Only a form that can mean nothing else counts there: a file link, a path
+to a `SKILL.md` or a playbook, and a bold name that the word "skill" follows. Any other unknown word is only a word.
+
+Nothing is stored, so nothing here can be out of date. `substrate parts` prints it.
+"""
+from __future__ import annotations
+
+import os
+import re
+import urllib.parse
+from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import asdict, dataclass
+from pathlib import Path, PurePosixPath
+
+from . import parse, validate
+from .bind import display
+from .model import BUILTIN, Instance, Kind, Link, Manifest, reference
+
+NAMES = "names"
+TEXTS = (("skills/principle-*/SKILL.md", "principle"), ("skills/*/SKILL.md", "skill"), ("skills/*/playbooks/*.md", "playbook"), ("agents/*.md", "agent"), ("skills/*/worker.md", "prompt"))
+OUTSIDE = ("create-skill", "skill-creator")  # skills a harness brings, which the library names
+CALLED = ("skill", "playbook", "procedure", "overlay", "principle", "agent", "prompt")  # what a bare name in a text most likely means, in this order
+MENTION = re.compile(
+    r"\[[^\]\n]*\]\((?P<file><[^>\n]+>|[^)\s]+)(?:\s+\"[^\"\n]*\")?\)"
+    r"|<[\w-]+>/(?P<rest>(?:[\w.-]+/)*[\w.-]+\.md)"
+    r"|(?P<path>(?<![\w./$}>~:@-])(?:[\w.][\w.-]*/)+[\w.-]+\.md)"
+    r"|`/?(?:[\w-]+:)?(?P<code>[a-z][\w-]*)`"
+    r"|\*\*/?(?:The )?(?P<bold>[^*\n]{2,60}?)\.?\*\*(?P<sure>(?: principle)? skill\b)?"
+    r"|\b[Uu]se (?P<use>[a-z][\w-]+) (?:for|when|to|instead|first)\b"
+    r"|(?<![\w/.:-])/(?:[\w-]+:)?(?P<slash>[a-z][\w-]+)\b(?![/.])"
+)
+
+
+SHOWN = re.compile(r"`[^`\n]*\]\([^`\n]*`")  # a link in code shows how one is written
+
+
+@dataclass(frozen=True)
+class Thing:
+    path: str  # from the root
+    name: str
+    type: str
+    says: str  # its own description
+    state: str  # the value of its life cycle's field, or empty
+
+    @property
+    def called(self) -> tuple[str, ...]:
+        """The names a text may use for it: `principle-prove-it-works` is also Prove It Works."""
+        return (self.name, self.name.removeprefix("principle-")) if self.type == "principle" else (self.name,)
+
+
+@dataclass(frozen=True)
+class Graph:
+    things: Mapping[str, Thing]  # by path
+    links: tuple[Link, ...]
+    dangling: tuple[Link, ...]  # `target` is what the text names
+
+    def find(self, name: str) -> list[Thing]:
+        """The things with that name or path."""
+        name = name.removeprefix("./").strip("/")
+        return [self.things[name]] if name in self.things else [t for t in self.things.values() if validate.key(name) in map(validate.key, t.called)]
+
+    def to(self, path: str) -> list[Link]:
+        """The links that name a path which is no longer there."""
+        tail = path.removesuffix("/SKILL.md").split("/")[-1]
+        return [x for x in self.dangling if x.target == tail or ("/" + path).endswith("/" + re.sub(r"^(?:\.{1,2}/)+", "", x.target))]
+
+    def json(self) -> dict[str, object]:
+        return {"things": [asdict(t) for t in self.things.values()], **{k: [asdict(x) for x in getattr(self, k)] for k in ("links", "dangling")}}
+
+
+def _things(root: Path, manifest: Manifest, kinds: Mapping[str, Kind], instances: Iterable[Instance]) -> Iterator[Thing]:
+    for name, kind in kinds.items():
+        yield Thing(display(manifest.kinds[name], root), name, "kind", kind.description, "")
+    for i in instances:
+        cycle = kinds[i.kind].lifecycle if i.kind in kinds else None
+        yield Thing(i.path, i.id, i.kind, str(i.fields.get("description") or i.frontmatter.get("description") or ""), str(i.fields.get(cycle.field) or "") if cycle else "")
+    for library in validate.libraries(root)[:1]:
+        for glob, kind_name in TEXTS:
+            for file in sorted((root / library).glob(glob)):
+                says = (parse.read_document(file).frontmatter or {}).get("description", "")
+                yield Thing(display(file, root), file.parent.name if file.name == "SKILL.md" else file.stem, kind_name, str(says), "")
+
+
+def _declared(root: Path, manifest: Manifest, kinds: Mapping[str, Kind]) -> Iterator[Link]:
+    """What a type says of other types and of the texts that run its steps."""
+    at = {name: display(path, root) for name, path in manifest.kinds.items()}
+    for name, kind in kinds.items():
+        for how, other in (("extends", kind.extends), *(("links to", f.target) for f in kind.links), *(("holds", c.kind) for c in kind.children)):
+            if other in at:
+                yield Link(at[name], how, at[other])
+        for cell in (*(h.skill for h in kind.hooks), *(s.runs for s in kind.scoped)):
+            if target := validate.find(root, reference(cell)):
+                yield Link(at[name], "runs", target)
+
+
+def _mentions(root: Path, source: Thing, names: Mapping[str, list[Thing]], ends: Mapping[str, str], titles: re.Pattern[str]) -> Iterator[tuple[str, bool]]:
+    """Each thing or path a text names, and whether the form can mean nothing else."""
+    path = PurePosixPath(source.path)
+    prose = f"{source.says}\n\n{parse.read_document(root / path).prose}"  # a description names things too, such as "Use why for motivation"
+    homes = [str(path.parent), ".", *validate.libraries(root)]
+
+    def named(text: str) -> str | None:
+        found = [t for t in names.get(validate.key(text), ()) if t.path != source.path]
+        order = [source.type, *CALLED] if source.type == "kind" else CALLED
+        return min(found, key=lambda t: (order.index(t.type) if t.type in order else len(order), t.path)).path if found else None
+
+    for m in MENTION.finditer(SHOWN.sub("", prose)):
+        if m["rest"] == "SKILL.md":  # `<name>/SKILL.md` is any skill
+            continue
+        if m["rest"]:  # `<path>/worker.md`: the reader fills in the start
+            tail = [t.path for named in names.values() for t in named if t.path.endswith("/" + m["rest"])]
+            if len(set(tail)) == 1:
+                yield tail[0], False
+        elif raw := m["file"] or m["path"]:
+            raw = urllib.parse.unquote(raw.strip("<>")).split("#")[0]
+            if not raw or ":" in raw or raw.startswith("/") or re.search(r"[<>{}*$ ]", raw):
+                continue
+            places = [os.path.normpath(os.path.join(home, raw)) for home in (homes[:1] if m["file"] else homes)]
+            # A text may leave off the start of a path, such as `playbooks/shipping.md`.
+            found = next((p for p in places if (root / p).exists()), None) or ends.get("/".join(places[0].split("/")[-2:]) if not m["file"] else "")
+            if found:
+                yield found, True
+            elif (m["file"] and not places[0].startswith("..")) or re.search(r"(?:^|/)[\w-]+/SKILL\.md$|(?:^|/)playbooks/[\w-]+\.md$", raw):
+                yield raw, True
+        elif found := named(m["code"] or m["bold"] or m["slash"] or m["use"]):
+            yield found, False
+        elif m["sure"] and m["bold"] not in OUTSIDE and re.fullmatch(r"[a-z][\w-]*", m["bold"]):
+            yield m["bold"], True
+    for m in titles.finditer(prose):
+        if found := named(m[0]):
+            yield found, False
+
+
+def _titles(things: Iterable[Thing]) -> re.Pattern[str]:
+    """The names a sentence can hold with no mark around them: a playbook's or a principle's title with its capital, where
+    the sentence does not start, and any name of two words or more as it is written."""
+    titled = {n.replace("-", " ").title() if t.type == "principle" else n.replace("-", " ").capitalize() for t in things if t.type in ("principle", "playbook", "procedure", "overlay") for n in t.called}
+    either = "|".join(re.escape(w).replace(r"\ ", "[ -]").replace("pr", "(?:pr|PR)") for w in sorted(titled, key=len, reverse=True))
+    return re.compile(r"(?<![\w/.-])[a-z]+(?:-[a-z]+)+(?![\w/-])" + (rf"|(?<=[\w,;:)] )(?=[A-Z])(?:{either})\b" if either else ""))
+
+
+def still_named(root: Path, graph: Graph, gone: Thing) -> list[str]:
+    """The things whose text holds the name of one that is gone, in a form that may mean it. None when another thing has that name."""
+    if graph.find(gone.name):
+        return []
+    names = {validate.key(n): [gone] for n in gone.called}
+    return [t.path for t in graph.things.values() if t.path.endswith(".md") and t.type != "adapter" and any(at == gone.path for at, _ in _mentions(root, t, names, {}, _titles([gone])))]
+
+
+def build(root: Path, manifest: Manifest, kinds: Mapping[str, Kind], instances: Iterable[Instance], ctx: validate.Context) -> Graph:
+    instances = list(instances)
+    things: dict[str, Thing] = {}
+    for t in _things(root, manifest, kinds, instances):
+        things.setdefault(t.path, t)
+    names: dict[str, list[Thing]] = {}
+    for t in things.values():
+        for name in t.called:
+            names.setdefault(validate.key(name), []).append(t)
+    ends = {"/".join(path.split("/")[-2:]): path for path in reversed(things)}
+    titles = _titles(things.values())
+    links = dict.fromkeys([*validate.links(instances, ctx), *_declared(root, manifest, kinds)])
+    dangling: dict[Link, None] = {}
+    for t in things.values():
+        if not t.path.endswith(".md") or t.type == "adapter":  # an adapter quotes the words it changes
+            continue
+        for target, sure in _mentions(root, t, names, ends, titles):
+            if target in things:
+                if target != t.path:
+                    links.setdefault(Link(t.path, NAMES, target))
+            elif sure and not (root / target).exists():
+                dangling.setdefault(Link(t.path, NAMES, target))
+    return Graph(things, tuple(links), tuple(dangling))
+
+
+def of(root: Path, report) -> Graph:
+    """The graph of a repository `check` has read (cli.Report)."""
+    ctx = validate.Context.of({**BUILTIN, **report.kinds}, report.instances, report.manifest.discriminator)
+    return build(root, report.manifest, report.kinds, report.instances, ctx)
+
+
+def lines(graph: Graph, thing: Thing) -> list[str]:
+    """What `parts NAME` prints of one thing: what it is, what it points at, and what points at it."""
+    def grouped(pairs: Iterable[tuple[str, str]]) -> dict[str, list[str]]:
+        out: dict[str, list[str]] = {}
+        for how, path in sorted(pairs):
+            out.setdefault(how, []).append(path)
+        return out
+
+    out = [f"{thing.path}: {thing.type}" + (f", {thing.state}" if thing.state else ""), *([f"  says: {thing.says}"] if thing.says else [])]
+    for how, paths in grouped((x.field, x.target) for x in graph.links if x.source == thing.path).items():
+        out += [f"  {how}:", *(f"    {p}" for p in paths)]
+    for how, paths in grouped((x.field, x.source) for x in graph.links if x.target == thing.path).items():
+        out += ["  named by:" if how == NAMES else f"  `{how}` of:", *(f"    {p}" for p in paths)]
+    return out + [f"  leads nowhere: {x.target}" for x in graph.dangling if x.source == thing.path]

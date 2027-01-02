@@ -1,7 +1,9 @@
 """`substrate parts`: how the pieces of a repository fit together now, worked out from its types each time it is asked.
 
-    parts [PATH ...]                     each type, the words that open it, its skill, the playbook its steps come from,
+    parts                                each type, the words that open it, its skill, the playbook its steps come from,
                                          its files, and each text for agents whose last test no longer counts
+    parts NAME ...                       one thing, by its name or path: what it points at and what points at it (graph.py)
+    parts --json                         every thing and every link, as data
     parts --tested WHERE PATH ...        these texts were tried as they stand. WHERE is the page, or a few words on it
     parts --same WHY PATH ...            what changed since alters no meaning, so the last test stands
 
@@ -26,7 +28,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path, PurePosixPath
 
-from . import kindskill, provenance, validate
+from . import graph, kindskill, provenance, validate
 from .bind import beside, display
 from .model import WRITER, Instance, Kind, Manifest, reference
 
@@ -163,9 +165,10 @@ def main(argv: list[str]) -> int:
     from . import cli  # cli runs this module, so it is read only here
 
     parser = argparse.ArgumentParser(prog="substrate parts", description="Show how the types, their skills, playbooks and files fit together, and which texts for agents to try again.")
-    parser.add_argument("paths", nargs="*", help="only the types of these files, or the texts a test is about")
+    parser.add_argument("paths", nargs="*", help="things to show, by name or path, or the texts a test is about")
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="the host repository (default: the current folder)")
     parser.add_argument("--manifest", type=Path, help="the manifest (default: ROOT/.substrate/manifest.md)")
+    parser.add_argument("--json", action="store_true", help="print every thing and link as JSON")
     how = parser.add_mutually_exclusive_group()
     how.add_argument("--tested", default="", metavar="WHERE", help="write down that these texts were tried as they stand, and where the test is")
     how.add_argument("--same", default="", metavar="WHY", help="write down that the last test stands, and why")
@@ -191,5 +194,25 @@ def main(argv: list[str]) -> int:
             return 2
         book.tests = {p: row for p, row in book.tests.items() if p in held}
         book.save()
-    print("\n".join(lines([p for p in found if not paths or set(paths) & set(p.files)], held, book)))
+    if args.tested or args.same:
+        print("\n".join(lines([p for p in found if set(paths) & set(p.files)], held, book)))
+        return 0
+    if not (args.json or args.paths):
+        print("\n".join(lines(found, held, book)))
+        return 0
+    whole = graph.of(root, report)
+    if args.json:
+        print(json.dumps(whole.json(), indent=1))
+        return 0
+    for name, path in zip(args.paths, paths):
+        things = whole.find(path) or whole.find(name)
+        if not things:
+            print(f"substrate parts: nothing here is named {name}", file=sys.stderr)
+            return 2
+        for t in things:
+            kind = next((p for p in found if t.type == "kind" and p.kind.name == t.name), None)
+            print("\n".join(graph.lines(whole, t) + (lines([kind], held, book)[1:-1] if kind else [])))
+            if t.path in held:
+                why = behind(held[t.path], book)
+                print("\n".join(["  no test on record"] if why is None else ["  try it again:", *(f"    {w}" for w in why)] if why else ["  tested as it stands"]))
     return 0

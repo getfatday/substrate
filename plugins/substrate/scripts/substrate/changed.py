@@ -1,0 +1,218 @@
+"""`substrate changed`: what differs between a commit and the repository as it is, and what each difference sets off.
+
+    changed [REV]             the working tree against REV, with new files that git does not track yet (default: HEAD)
+    changed [REV] --staged    the files a commit will record, against REV
+    changed ... --json        the same as data
+
+A commit, a branch, a staged change and an unsaved edit are one question here: what was there, and what is there now.
+For each thing that differs it prints the move, such as `draft -> approved`, then what follows from what its type and its
+links already say: a hook on that move, a subscription to it, a file written from it, a text whose test no longer counts,
+a link that now leads nowhere. It looks at nothing else, so an old gap never shows up under a new change.
+
+It reads and prints. It runs nothing, and it exits 0 whatever it finds, except that a broken link exits 1.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import asdict, dataclass
+from pathlib import Path, PurePosixPath
+
+from . import behind, bind, dispatch, githooks, graph, history, parse, parts, validate
+from .model import BUILTIN, HookKind, Kind, Manifest, Violation
+
+
+@dataclass(frozen=True)
+class Change:
+    path: str
+    type: str
+    move: str  # new, edited, gone, moved, or the state it left and the one it is in
+    was: str = ""  # where a moved file sat
+
+
+@dataclass(frozen=True)
+class Next:
+    """One thing a change sets off."""
+
+    path: str  # the change
+    why: str
+    do: str
+    broken: bool = False
+
+
+@dataclass(frozen=True)
+class State:
+    """The repository as it is, or as the index holds it."""
+
+    root: Path
+    manifest: Path
+    report: object  # cli.Report
+    graph: graph.Graph
+
+
+def read(root: Path, manifest: Path) -> State | None:
+    from . import cli  # cli runs this module, so it is read only here
+
+    report = cli.check(root, manifest)
+    return State(root, manifest, report, graph.of(root, report)) if report.manifest else None
+
+
+def _state(kind: Kind | None, inst) -> str:
+    return str(inst.fields.get(kind.lifecycle.field) or "") if kind and kind.lifecycle and inst else ""
+
+
+def _bound(manifest: Manifest, kinds: Mapping[str, Kind], path: str, text: str) -> str | None:
+    """The kind a file that is gone was of, as the manifest binds its path now."""
+    rules = [(bind.glob_regex(c.glob), c) for c in manifest.collections if bind.reads(kinds.get(c.kind), path)]
+    try:
+        bound = bind.bind(path, parse.parse_document(text).frontmatter, manifest.discriminator, rules)
+    except parse.ParseError:
+        return None
+    return bound.kind if bound and bound.kind in kinds else None
+
+
+@dataclass(frozen=True)
+class Seen:
+    """A change, with what the file said before and the states it moved between."""
+
+    change: Change
+    said: str  # its text at the commit, empty for a new file
+    before: str = ""
+    after: str = ""
+
+
+def changes(now: State, rev: str) -> Iterator[Seen]:
+    """Each thing that differs from `rev`."""
+    moved = history.renames(now.root, rev)
+    paths = history.differ(now.root, rev)
+    here = {i.path: i for i in now.report.instances}
+    kinds = now.report.kinds
+    found = [p for p in paths if p in now.graph.things]
+    gone = {p for p in paths if not (now.root / p).is_file()} - set(moved.values())
+    base = history.at(now.root, rev, [*found, *gone]).texts
+    for p in sorted([*found, *gone]):
+        if p in gone:
+            kind_name = _bound(now.report.manifest, kinds, p, base[p]) if base[p] is not None else None
+            if kind_name or now.graph.to(p):
+                yield Seen(Change(p, kind_name or "file", "gone"), base[p] or "")
+            continue
+        thing, kind = now.graph.things[p], kinds.get(here[p].kind) if p in here else None
+        if base[p] is None:
+            yield Seen(Change(p, thing.type, "new"), "", "", thing.state)
+            continue
+        old, _ = bind.read(now.root / p, now.root, kind, base[p]) if kind and kind.lifecycle else (None, [])
+        before = _state(kind, old)
+        if before != thing.state and before:
+            yield Seen(Change(p, thing.type, f"{before} -> {thing.state or 'no state'}", moved.get(p, "")), base[p], before, thing.state)
+        elif behind.said(base[p]) != behind.said((now.root / p).read_text(encoding="utf-8")):
+            yield Seen(Change(p, thing.type, "edited", moved.get(p, "")), base[p], before, thing.state)
+        elif p in moved:
+            yield Seen(Change(p, thing.type, "moved", moved[p]), base[p], before, thing.state)
+
+
+def broken(now: State, found: Iterable[Seen]) -> Iterator[Next]:
+    """Each link these changes leave leading nowhere: one they wrote, or one to a file they took away or moved."""
+    found = list(found)
+    said = {s.change.path: s.said for s in found}
+    lost = set()
+    for c in (s.change for s in found):  # told of the file that went, since a commit answers for the files it changes (D140)
+        for link in now.graph.to(c.path if c.move == "gone" else c.was) if c.was or c.move == "gone" else ():
+            lost.add(link)
+            yield Next(c.path, f"`{link.source}` still names `{link.target}`", "change that link", True)
+        if c.was or c.move == "gone":
+            old = PurePosixPath(c.was or c.path)
+            ghost = graph.Thing(str(old), old.parent.name if old.name == "SKILL.md" else old.stem, c.type, "", "")
+            for source in graph.still_named(now.root, now.graph, ghost):
+                if source not in {x.source for x in lost}:
+                    yield Next(c.path, f"`{source}` may still mean it by `{ghost.name}`", "read that line")
+    for link in now.graph.dangling:
+        if link not in lost and link.source in said and link.target not in said[link.source]:
+            yield Next(link.source, f"it names `{link.target}`, which is not there", "fix the name, or add what it names", True)
+
+
+def refused(root: Path, manifest: Path, report: object, rev: str) -> list[Violation]:
+    """The links that `check` refuses in the change since `rev`, and none when git holds no such commit."""
+    now = State(root, manifest, report, graph.of(root, report))
+    try:
+        return [Violation(n.path, "link-unresolved", n.why, n.do) for n in broken(now, changes(now, rev)) if n.broken]
+    except history.NoBase:
+        return []
+
+
+def follows(now: State, found: Iterable[Seen]) -> Iterator[Next]:
+    """What each change sets off, from what the types and the links declare."""
+    found = list(found)
+    kinds = now.report.kinds
+    ctx = validate.Context.of({**BUILTIN, **kinds}, now.report.instances, now.report.manifest.discriminator)
+    sources: dict[str, list[str]] = {}
+    for path, _, source in behind.dependencies(now.report.instances, ctx):
+        if source:
+            sources.setdefault(source, []).append(path)
+    touched = {s.change.path for s in found}
+    map_ = parts.parts(now.root, now.report.manifest, kinds, now.report.instances)
+    held, book = parts.texts(now.root, map_), parts.Book.beside(now.manifest)
+    for c, before, after in ((s.change, s.before, s.after) for s in found):
+        kind = kinds.get(c.type)
+        if before and after and before != after and kind:
+            for h in kind.hooks_on(before, after):
+                if h.hook is not HookKind.GUARD:
+                    yield Next(c.path, f"`{c.type}` has a hook on {c.move}", (f"run `{h.skill}`" if h.skill else "") + (": " if h.skill and h.does else "") + h.does)
+        event = {"new": "document-created", "gone": "", "moved": ""}.get(c.move, "document-updated" if before == after else "lifecycle-changed")
+        payload = {"path": c.path, "type": c.type, "from-status": before, "to-status": after}
+        for name, k in kinds.items():
+            for s in k.logic.subscriptions:
+                if s.event == event and dispatch.holds(dispatch.condition(s.condition), payload, now.root):
+                    yield Next(c.path, f"`{name}` listens for {event} when {s.condition}", f"run its `{s.handler}`")
+        for path in sorted(set(sources.get(c.path, ())) - touched):
+            yield Next(c.path, f"`{path}` is written from it", "read that file again, and update it or set its `checked-at`")
+        if c.path in held and parts.behind(held[c.path], book):
+            yield Next(c.path, "its last test was of other words", f"try it again, then `parts --tested WHERE {c.path}`")
+        late = [t for p in map_ if c.path in p.steps for t in p.texts if t not in touched and parts.behind(held[t], book)]
+        if late:
+            yield Next(c.path, f"{len(late)} texts were tested under its old rules", "`parts` lists them")
+    yield from broken(now, found)
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="substrate changed", description="Show what differs from a commit, and what each difference sets off.")
+    parser.add_argument("rev", nargs="?", default="HEAD", help="the commit to compare with (default: HEAD)")
+    parser.add_argument("--staged", action="store_true", help="compare the files the index holds")
+    parser.add_argument("--json", action="store_true", help="print it as JSON")
+    parser.add_argument("--root", type=Path, default=Path.cwd(), help="the repository (default: the current folder)")
+    parser.add_argument("--manifest", type=Path, help="the manifest (default: ROOT/.substrate/manifest.md)")
+    args = parser.parse_args(argv)
+    root = args.root.resolve()
+    manifest = (args.manifest or root / ".substrate" / "manifest.md").resolve()
+
+    def run(at: Path, file: Path) -> tuple[list[Change], list[Next]] | None:
+        now = read(at, file) if file.is_file() else None
+        if now is None:
+            return None
+        found = list(changes(now, args.rev))
+        return [s.change for s in found], list(dict.fromkeys(follows(now, found)))
+
+    try:
+        if args.staged:
+            with githooks.staged(root) as tree:
+                out = run(tree, tree / manifest.relative_to(root))
+        else:
+            out = run(root, manifest)
+    except (history.NoBase, githooks.NotGit) as e:
+        print(f"substrate changed: {e}", file=sys.stderr)
+        return 2
+    if out is None:
+        print(f"substrate changed: no manifest at {manifest} that loads", file=sys.stderr)
+        return 2
+    found, after = out
+    if args.json:
+        print(json.dumps({"changes": [asdict(c) for c in found], "next": [asdict(n) for n in after]}, indent=2))
+    else:
+        for c in found:
+            print(f"{c.path}: {c.type}, {c.move}" + (f", from {c.was}" if c.was else ""))
+            for n in after:
+                if n.path == c.path:
+                    print(f"  {n.why}. Next: {n.do}.")
+        print(f"{len(found)} changed, {len(after)} to follow up." if found else "Nothing a type holds has changed.")
+    return 1 if any(n.broken for n in after) else 0

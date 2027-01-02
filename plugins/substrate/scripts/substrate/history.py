@@ -66,6 +66,14 @@ def renames(root: Path, rev: str) -> dict[str, str]:
     return found
 
 
+def differ(root: Path, rev: str) -> list[str]:
+    """Each path under the root that differs between rev and the working tree, files git does not track yet included."""
+    readable(root, rev)
+    tracked = _git(root, "diff", "--no-ext-diff", "--name-only", "--no-renames", "-z", "--relative", rev, "--")
+    new = _git(root, "ls-files", "--others", "--exclude-standard", "-z")
+    return sorted({p for p in (tracked + new).decode("utf-8", errors="replace").split("\0") if p})
+
+
 def files(root: Path, rev: str) -> list[str]:
     """The path of every file under the root at rev, relative to the root. Raises NoBase when git cannot read rev."""
     out = _git(root.resolve(), "ls-tree", "-r", "-z", "--name-only", rev).decode("utf-8", errors="replace")

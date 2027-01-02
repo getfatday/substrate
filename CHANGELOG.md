@@ -2,6 +2,15 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:upgrade` in a repository that uses Substrate to bring its files up to date.
 
+## 0.17.0
+
+### New
+
+- See what a change sets off. `python3 .substrate/substrate changed` lists what differs from your last commit and the next step for each: a file written from the one you edited, a step its type asks for, a text to try again. `--staged` and a commit or branch name work too.
+- See what one file points at and what points at it, with `python3 .substrate/substrate parts` and its name. `parts --json` gives every file and link as data, for your own scripts.
+- A commit is now refused when it adds a link that leads nowhere, or deletes or moves a file that others still name. Links that were broken before do not stop you.
+- The check before each commit is faster, about twice as fast in a repository of 8,000 files.
+
 ## 0.16.0
 
 ### New

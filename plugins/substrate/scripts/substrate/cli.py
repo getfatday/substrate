@@ -40,10 +40,10 @@ import json
 import os
 import sys
 import traceback
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
-from . import adapt, behind, bind, bring_in, children, contradiction, enrich, githooks, guard, history, index, inherit, kindskill, parts, provenance, rendered, routes, steps, supersession, validate
+from . import adapt, behind, bind, bring_in, changed, children, contradiction, enrich, githooks, guard, history, index, inherit, kindskill, parts, provenance, rendered, routes, steps, supersession, validate
 from .model import ANY_KIND, BUILTIN, LIBRARY_KINDS, WORKFLOW_KINDS, Instance, Kind, Link, Manifest, Note, Violation
 
 
@@ -222,6 +222,8 @@ def main(argv: list[str] | None = None) -> int:
         return bring_in.main(argv[1:])
     if argv[:1] == ["parts"]:
         return parts.main(argv[1:])
+    if argv[:1] == ["changed"]:
+        return changed.main(argv[1:])
     parser = argparse.ArgumentParser(prog="substrate", description="Check a repository's files against their kinds.")
     sub = parser.add_subparsers(dest="command", required=True)
     host = argparse.ArgumentParser(add_help=False)
@@ -244,6 +246,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("bring-in", help="make files written without Substrate files of a kind, with their content kept (bring-in --help)")
     sub.add_parser("plan", help="say which steps of a plan can start, and record who holds each and where it landed (plan --help)")
     sub.add_parser("parts", help="show how the types, their skills, playbooks and files fit together, and which texts to try again (parts --help)")
+    sub.add_parser("changed", help="show what differs from a commit, and what each difference sets off (changed --help)")
     args = parser.parse_args(argv)
 
     manifest = args.manifest or args.root / ".substrate" / "manifest.md"
@@ -264,6 +267,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         report = staged(args, manifest) if args.staged else check(args.root, manifest, tuple(args.paths), args.base)
+        if report and args.base and not args.staged:
+            report = _linked(args.root, manifest, report, args)
     except NoPath as e:
         print(f"substrate: {e} does not exist{' in the index' if args.staged else ''}", file=sys.stderr)
         return 2
@@ -318,14 +323,14 @@ def emit(args: argparse.Namespace, report: Report) -> int:
     # A commit is refused for a file it changes, as the document plugin's hook refused only a staged
     # document (D140), and it lists only those files: the rest are a count, so a host that starts with
     # thousands of failing files can still commit good ones and read what the hook says.
-    changed = githooks.changed(args.root)
-    mine = Report(tuple(v for v in report.violations if v.file in changed), report.instances, report.links,
-                  notes=tuple(n for n in report.notes if n.file in changed))
+    staged = githooks.changed(args.root)
+    mine = Report(tuple(v for v in report.violations if v.file in staged), report.instances, report.links,
+                  notes=tuple(n for n in report.notes if n.file in staged))
     for line in mine.lines():
         print(line)
     if report.violations:
         sys.stdout.flush()  # a hook's two streams share git's stderr: keep the count after the lines
-        print(tally({v.file for v in report.violations}, changed), file=sys.stderr)
+        print(tally({v.file for v in report.violations}, staged), file=sys.stderr)
     return 1 if mine.violations else 0
 
 
@@ -342,6 +347,16 @@ def tally(failing: set[str], changed: set[str]) -> str:
     return f"substrate: {fail(mine, ' this commit changes')} the check, and {rest} file{'' if rest == 1 else 's'} it does not change."
 
 
+def _linked(root: Path, manifest: Path, report: Report, args: argparse.Namespace) -> Report:
+    """The report with each link the change at hand left leading nowhere, in whatever form a text names a thing. A gap
+    that was there before is left out, so it never stops another change."""
+    if report.manifest is None or args.paths:
+        return report
+    known = {(v.file, v.rule_id) for v in report.violations}
+    new = [v for v in changed.refused(root.resolve(), manifest.resolve(), report, args.base or "HEAD") if (v.file, v.rule_id) not in known]
+    return replace(report, violations=tuple(sorted({*report.violations, *new})))
+
+
 def staged(args: argparse.Namespace, manifest: Path) -> Report | None:
     """check() over the files the index holds, paths and manifest mapped into that copy. None when it holds no manifest."""
     root = args.root.resolve()
@@ -349,7 +364,7 @@ def staged(args: argparse.Namespace, manifest: Path) -> Report | None:
         inside = tree / manifest.resolve().relative_to(root)
         if not inside.is_file():
             return None
-        return check(tree, inside, tuple(tree / p.resolve().relative_to(root) for p in args.paths), args.base)
+        return _linked(tree, inside, check(tree, inside, tuple(tree / p.resolve().relative_to(root) for p in args.paths), args.base), args)
 
 
 def write_index(root: Path, manifest_path: Path) -> int:

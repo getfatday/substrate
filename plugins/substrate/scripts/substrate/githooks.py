@@ -35,6 +35,7 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -75,13 +76,17 @@ def staged(root: Path) -> Iterator[Path]:
     saved = {k: os.environ.get(k) for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")}
     with tempfile.TemporaryDirectory(prefix="substrate-staged-") as tmp:
         tree = Path(tmp, "tree")
-        _git(root, "checkout-index", "--all", "--force", f"--prefix={tree}/")
-        tree.mkdir(exist_ok=True)
+        tree.mkdir()
         scratch = Path(tmp, "index")
         if index.is_file():
             shutil.copyfile(index, scratch)
         os.environ.update(GIT_DIR=str(git_dir), GIT_WORK_TREE=str(tree), GIT_INDEX_FILE=str(scratch))
         try:
+            # `-u` records each copy's times in the scratch index, and git trusts a time only when it is older than the
+            # index, so later git calls need not read every file again. Nothing changes the copy after this.
+            _git(tree, "checkout-index", "--all", "--force", "-u")
+            if scratch.is_file():
+                os.utime(scratch, (late := time.time() + 60, late))
             yield tree / prefix
         finally:
             for key, value in saved.items():
