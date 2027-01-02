@@ -31,7 +31,7 @@ A row that says `yes` still gives a skip line. Each of these capabilities can be
 
 ## Abilities
 
-What a program outside a session can do with Claude Code's background sessions, through the `claude` command. Read on 2027-01-02 from `claude --help` of 2.1.358 and the docs at code.claude.com: agent-view, sessions, errors and cross-session-messaging. On the same day one real session was started, told more once it was done, and stopped. It kept its id, and a prompt sent while it worked was not taken.
+What a program outside a session can do with Claude Code's background sessions, through the `claude` command. Read on 2027-01-02 from `claude --help` of 2.1.358 and the docs at code.claude.com: agent-view, sessions, errors and cross-session-messaging. On the same day one real session was started, told more once it was done, and stopped. It kept its id, and a prompt sent while it worked was not taken. Later that day one session started a second with `agent start`, and `agent stop` on the first ended both within two seconds.
 
 | ability | of | runs | note |
 |---|---|---|---|

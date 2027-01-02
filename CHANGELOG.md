@@ -2,6 +2,12 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:setup` in a repository that uses Substrate to bring its files up to date.
 
+## 0.32.2
+
+### Fixed
+
+- **The jobs on GitHub use the current versions of GitHub's own actions.** GitHub warned that the old ones run on a retired Node.js. GitHub lets no job change a workflow file, so run `/substrate:setup` once to bring this to a repository that has `ci`, `updates` or `waits`.
+
 ## 0.32.1
 
 ### Fixed
