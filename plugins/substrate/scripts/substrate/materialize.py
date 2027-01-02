@@ -30,7 +30,7 @@ Under HOST it writes:
                             `.githooks`: the host's pre-commit gains one line, right after its
                             shebang, that runs Substrate's, and keeps every line the host wrote.
                             A hook that runs Substrate's already is left alone (githooks.merged())
-    .claude/settings.json   Substrate's own hooks (OWN_HOOKS: the guard before each file edit), and
+    .claude/settings.json   Substrate's own hooks (OWN_HOOKS: the guard before each file edit and each agent), and
                             ROOT's plugin hooks that run a materialized file, all with project
                             paths
     .substrate/library/workflow.claude-code/
@@ -150,7 +150,7 @@ ROUTERS = frozenset({ROUTER, "skills/operate/SKILL.md"})
 # a non-blocking error: Python exits 2 when it cannot open the checker, and a hook's exit 2 refuses.
 GUARD = 'python3 "$CLAUDE_PROJECT_DIR/.substrate/substrate" guard || exit 1'
 OWN_HOOKS = {
-    "PreToolUse": [{"matcher": "Edit|Write|MultiEdit", "hooks": [{"type": "command", "command": GUARD}]}],
+    "PreToolUse": [{"matcher": matcher, "hooks": [{"type": "command", "command": GUARD}]} for matcher in ("Edit|Write|MultiEdit", "Agent|Task")],
 }
 # Every command a Substrate version has written into a host's settings. A hook that runs one is
 # Substrate's, so a later run may replace it. A command a version stops writing stays listed here.

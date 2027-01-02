@@ -116,9 +116,10 @@ class Context:
     numbers: dict[str, list[tuple[Number, Instance]]] = field(default_factory=dict)  # the digits of number(instance id) -> the instances that carry them
     elsewhere: Callable[[str, str], Outside | None] | None = None  # for a type and a link to one: the thing in another system (heard.Heard.meant)
     one: bool = False  # the change is one commit, or is about to be
+    look: steps.Look = steps.unheard  # what was last heard of a link (heard.Heard.look)
 
     @classmethod
-    def of(cls, kinds: dict[str, Kind], instances: Iterable[Instance], discriminator: str, before: Mapping[str, Answer[Item]] | None = None, since: str = "HEAD", targets: Iterable[str] = (), elsewhere: Callable[[str, str], Outside | None] | None = None, one: bool = False) -> Context:
+    def of(cls, kinds: dict[str, Kind], instances: Iterable[Instance], discriminator: str, before: Mapping[str, Answer[Item]] | None = None, since: str = "HEAD", targets: Iterable[str] = (), elsewhere: Callable[[str, str], Outside | None] | None = None, one: bool = False, look: steps.Look = steps.unheard) -> Context:
         index: dict[str, dict[str, Instance]] = {}
         paths: dict[str, Instance] = {}
         numbers: dict[str, list[tuple[Number, Instance]]] = {}
@@ -127,7 +128,7 @@ class Context:
             paths.setdefault(path_key(inst.path), inst)
             if (n := number(inst.id)) is not None:
                 numbers.setdefault(n.digits, []).append((n, inst))
-        return cls(kinds, index, discriminator, before or {}, since, frozenset(targets), paths, numbers, elsewhere, one)
+        return cls(kinds, index, discriminator, before or {}, since, frozenset(targets), paths, numbers, elsewhere, one, look)
 
     def was(self, path: str) -> Answer[Item]:
         """What a file said before the change. Not known when git holds no commit, or nobody asked."""
@@ -400,7 +401,7 @@ PROVEN = re.compile(r"\]\([^)\s]+\)")
 DROPPED = re.compile(r"dropped: \".*\w.*\"")
 
 
-def _parts(prose: str) -> dict[str, dict[str, str]]:
+def parts(prose: str) -> dict[str, dict[str, str]]:
     return {r["#"]: r for r in parse.Document(None, prose, (), 1).table("Parts") or [] if r.get("#")}
 
 
@@ -410,14 +411,14 @@ def goal_delivered(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violati
     def bad(message: str, hint: str) -> Violation:
         return Violation(inst.path, "goal-delivered", message, hint)
 
-    parts, was = _parts(inst.prose), ctx.was(inst.path).text
-    for n, r in (_parts(was) if was else {}).items():
-        if n not in parts:
+    now, was = parts(inst.prose), ctx.was(inst.path).text
+    for n, r in (parts(was) if was else {}).items():
+        if n not in now:
             yield bad(f"part {n}, \"{r.get('part')}\", is gone since {ctx.since}", "put its row back. When the owner dropped it, write `dropped: \"<their words>\"` in its `Proof`")
-    needs = {n: re.findall(r"(?:^|,)\s*#?(\d+)(?=\s*(?:,|$))", re.sub(r"answer:.*", "", r.get("needs", ""))) for n, r in parts.items()}
+    needs = {n: re.findall(r"(?:^|,)\s*#?(\d+)(?=\s*(?:,|$))", re.sub(r"answer:.*", "", r.get("needs", ""))) for n, r in now.items()}
     for n, first in needs.items():
         for m in first:
-            if m not in parts:
+            if m not in now:
                 yield bad(f"part {n} needs {m}, and no part has that number", "name a part of the table")
     left = dict(needs)
     while free := [n for n, first in left.items() if not any(m in left for m in first)]:
@@ -426,28 +427,40 @@ def goal_delivered(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violati
     if left:
         yield bad(f"parts need each other: {', '.join(left)}", "drop one of these needs, since none of them can start")
     if inst.fields.get("status") == "delivered":
-        for n, r in parts.items():
+        for n, r in now.items():
             if not PROVEN.search(r.get("proof", "")) and not DROPPED.search(r.get("proof", "")):
                 yield bad(f"part {n}, \"{r.get('part')}\", has no proof that it reached {r.get('lands at') or 'anywhere'}", "link it where it landed in `Proof`, or set the goal back to `open`")
 
 
+def served(inst: Instance, ctx: Context) -> Instance | None:
+    """The goal a file serves."""
+    link = inst.fields.get("goal")
+    return ctx.resolve("goal", link, inst.path) if isinstance(link, str) else None
+
+
 def unproven(inst: Instance, ctx: Context) -> tuple[str, dict[str, bool]]:
     """The goal a file serves, and each part of it with no proof yet, with whether the file names it."""
-    link = inst.fields.get("goal")
-    served = ctx.resolve("goal", link, inst.path) if isinstance(link, str) else None
-    if served is None:
+    goal = served(inst, ctx)
+    if goal is None:
         return "", {}
     said = set(re.findall(r"#(\d+)\b", inst.prose))
-    return served.path, {n: n in said for n, r in _parts(served.prose).items() if not PROVEN.search(r.get("proof", "")) and not DROPPED.search(r.get("proof", ""))}
+    return goal.path, {n: n in said for n, r in parts(goal.prose).items() if not PROVEN.search(r.get("proof", "")) and not DROPPED.search(r.get("proof", ""))}
 
 
 def goal_covered(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
-    """A draft plan names each part of its goal that is still open, so that none is left out unsaid."""
+    """A draft plan names each part of its goal that is still open, so that none is left out unsaid, and says that it
+    delivers only parts that are there."""
     life = kind.lifecycle
     if life is None or inst.fields.get(life.field) not in life.starts:
         return
-    goal, parts = unproven(inst, ctx)
-    silent = [n for n, said in parts.items() if not said]
+    if "goal" not in inst.fields and (said := re.search(r"^Goal: *([^<\s].*)$", inst.prose, re.M)):
+        yield Violation(inst.path, "goal-covered", f"the `Goal:` line holds no link, so no goal gets the plan's proof: {said[1]}", "write it as a link, such as `Goal: [dark theme](../goals/dark-theme.md)`")
+    goal, left = unproven(inst, ctx)
+    there = parts(served(inst, ctx).prose) if goal else {}
+    for s in steps.read(inst.prose) if goal else ():
+        if strange := [f"#{n}" for n in s.delivers if n not in there]:
+            yield Violation(inst.path, "goal-covered", f"PR {s.id} delivers {', '.join(strange)}, and {goal} has no such part", "name the part by its number in the goal's table")
+    silent = [n for n, said in left.items() if not said]
     if silent:
         yield Violation(inst.path, "goal-covered", f"the plan says nothing of {', '.join('#' + n for n in silent)} of {goal}", "name each by its number: the PR that moves it, or what must be known before a PR can")
 
@@ -529,14 +542,14 @@ def work_traced(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]
             yield bad(f"step {row['#']} names {what}, which the file does not define", "add its row, or name one that is there")
 
 
-def _link_values(inst: Instance, kind: Kind) -> Iterator[tuple[Field, str]]:
+def link_values(inst: Instance, kind: Kind) -> Iterator[tuple[Field, str]]:
     for f in kind.links:
         yield from ((f, v) for v in link_items(inst.fields.get(f.name), f.type is FieldType.LINKS))
 
 
 def link_unresolved(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
     """A link to a thing in another system fails only for what that system said, and not for what nobody has asked about."""
-    for f, v in _link_values(inst, kind):
+    for f, v in link_values(inst, kind):
         if ctx.resolve(f.target, v, inst.path) is None and (f.source is not Source.PATH or f.required):  # its path alone claims no file
             it = ctx.elsewhere(f.target, v) if ctx.elsewhere else None
             other = ctx.at(path) if (path := link_path(v, inst.path)) is not None else ctx.paths.get(path_key(it.path)) if it else None
@@ -640,8 +653,9 @@ def evidence_linked(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violat
 
 
 def steps_kept(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
-    """A plan keeps each step it had when its owner approved it, and ends only when each is done or
-    dropped. A plan that had ended before the change keeps passing, and so does one new to the repository."""
+    """A plan keeps each step it had when its owner approved it, and ends only when each has landed or is
+    dropped. What nobody here can tell, such as a pull request that no `hear` asked about, is refused by `plan done` and
+    not here, since `check` asks nobody. A plan that had ended before the change keeps passing, and so does one new to the repository."""
     life, was = kind.lifecycle, ctx.was(inst.path)
     if life is None or was.said is Said.NOT_KNOWN:
         return
@@ -657,6 +671,8 @@ def steps_kept(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
             if not s.settled:
                 why = f"still has {', '.join(s.unchecked)} unchecked" if s.unchecked else "is still held" if "Held by" in s.marks else "has no box"
                 yield Violation(inst.path, "steps-kept", f"`{life.field}` is `{now}`, and PR {s.id} {why}", f"finish PR {s.id}, or set `{life.field}` back")
+            elif "Dropped" not in s.marks and (gone := steps.missing(s, inst.file.parent, ctx.look))[0]:
+                yield Violation(inst.path, "steps-kept", f"`{life.field}` is `{now}`, and {gone[1]}", f"set `{life.field}` back, then end the plan with `{steps.ME} done {inst.path}`, which says what to do first")
 
 
 def capability_unhandled(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
@@ -758,7 +774,7 @@ RULES: dict[str, Rule] = {
     "status-transition": Rule("A file's state changes only along the moves its type allows.", "A state says that what comes before it happened, so a skipped one says something false.", status_transition),
     "approval-signed": Rule("A file that leaves its first state names who approved it and when.", "Work must not start on a plan nobody agreed to.", approval_signed),
     "evidence-linked": Rule("A claim that is called settled links what settled it.", "A claim is settled only when someone else can look at what was seen.", evidence_linked),
-    "steps-kept": Rule("An approved plan keeps every step, and ends only when each is done or dropped.", "What the owner agreed to could vanish, or be called done too early.", steps_kept),
+    "steps-kept": Rule("An approved plan keeps every step, and ends only when each has landed or is dropped.", "What the owner agreed to could vanish, or be called done too early.", steps_kept),
     "capability-unhandled": Rule("An adapter has what each step needs, or says that the step is skipped.", "An agent would reach a step that its harness cannot run.", capability_unhandled),
     "name-unmatched": Rule("Each name an adapter translates is in the library's text.", "A row that matches nothing leaves the library's own name in a text for a harness that does not know it.", name_unmatched),
     "adapter-abilities": Rule("An adapter says what its harness has, or which program does each thing its system can be asked.", "A file that says neither looks like an adapter and reaches nothing.", adapter_abilities),
@@ -792,7 +808,7 @@ def links(instances: Iterable[Instance], ctx: Context) -> list[Link]:
     out = []
     for inst in instances:
         kind = ctx.kinds.get(inst.kind)
-        for f, v in _link_values(inst, kind) if kind else ():
+        for f, v in link_values(inst, kind) if kind else ():
             target = ctx.resolve(f.target, v, inst.path)
             if target is not None:
                 out.append(Link(inst.path, f.name, target.path))
@@ -831,6 +847,14 @@ def find(root: Path, path: str, pending: Collection[str] = ()) -> str | None:
         if target.is_relative_to(base) and (target.exists() or target.relative_to(base).as_posix() in pending):
             return target.relative_to(base).as_posix()
     return None
+
+
+OPERATOR = "skills/workflow/worker.md"  # the operator's rules, in the workflow library
+
+
+def hand_on(root: Path, rules: str) -> str:
+    """The first line of an agent's prompt, which gives it the operator's rules. `rules` is their path, from find()."""
+    return f"Read {root.resolve() / rules} before anything else."
 
 
 def references(root: Path, definitions: Iterable[Instance]) -> tuple[list[Violation], list[Note]]:

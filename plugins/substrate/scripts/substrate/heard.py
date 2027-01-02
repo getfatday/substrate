@@ -148,10 +148,15 @@ def now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def since(when: str) -> float:
+    """The seconds since a time in UTC."""
+    return (datetime.now(timezone.utc) - datetime.fromisoformat(when.replace("Z", "+00:00"))).total_seconds()
+
+
 def ago(when: str) -> str:
     """How long ago a time in UTC was, in words."""
     try:
-        seconds = (datetime.now(timezone.utc) - datetime.fromisoformat(when.replace("Z", "+00:00"))).total_seconds()
+        seconds = since(when)
     except (TypeError, ValueError):  # a file that somebody edited
         return "at some time"
     for name, size in (("day", 86400), ("hour", 3600), ("minute", 60)):
@@ -255,11 +260,11 @@ class Heard:
             self._ids[system.name] = {validate.key(i): i for i in self.told(system)}
         return self._ids[system.name].get(validate.key(id), id)
 
-    def look(self, link: str) -> tuple[bool, str]:
-        """For a step that waits (steps.Look): whether the wait is over, and what was last heard."""
+    def look(self, link: str) -> tuple[bool | None, str]:
+        """For a step that waits (steps.Look): whether the wait is over, None when nothing was heard, and what was last heard."""
         it = self.find(link)
         no_more = {"given up": ", so it will not be done", "gone": ""}.get(it.means)
-        return it.means == "done", it.says() + (f"{no_more}. Change the line, or drop the PR" if no_more is not None else "")
+        return (it.means == "done" if it.told.at else None), it.says() + (f"{no_more}. Change the line, or drop the PR" if no_more is not None else "")
 
     def _written(self, i: Instance) -> Iterator[Outside]:
         """What a file's text and frontmatter link to. An adapter shows links, and follows none."""

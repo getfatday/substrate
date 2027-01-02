@@ -16,7 +16,7 @@ stateDiagram-v2
 |---|---|---|
 | draft | approved | Each PR does one thing, is useful by itself, and has one check that can pass or fail, the done predicate in its Live box. That check fails on trunk with the PRs it waits for or, when the PR changes no behavior, compares its output with trunk's. Where a PR falls short, split it or rewrite its check, leave the status at draft, and ask for the go on the changed plan. Else, on the operator's go, set approved-by to their name and approved-on to its date. |
 | approved | in-progress | The first PR started. |
-| in-progress | done | Every PR is dropped, or has every box checked and nobody holding it. |
+| in-progress | done | Every PR has landed or is dropped. Run `python3 .substrate/substrate plan done <file>`, which looks that up, makes this move, and writes the proof into the goal. |
 
 `done` is final: nothing moves out of it.
 

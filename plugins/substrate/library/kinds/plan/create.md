@@ -37,6 +37,8 @@ A multi-phase plan: what changes, its PRs in landing order with their boxes, and
    - [ ] Live: <the real surface it drives, a concrete scenario and the done predicate>
    - [ ] Perf: <the metric, the probe, the trunk baseline measured first, and the number that fails>
 
+   Delivers: <the number of each part of the goal that is there once this PR has merged, with a `#` before it. The run writes that part's proof from this line. Drop it when this PR completes no part.>
+
    Description: <the link to the PR's description, which Opening a PR writes when the PR opens>
 
    <Write one such section per PR, in landing order. Say in its Change box when the PR changes an interaction and waits for the operator's review before merge.>

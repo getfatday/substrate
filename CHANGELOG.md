@@ -2,6 +2,20 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:setup` in a repository that uses Substrate to bring its files up to date.
 
+## 0.30.0
+
+### New
+
+- **Stop a run, and every agent it started stops.** `python3 .substrate/substrate agent stop ID` now also stops each agent that this one started with `agent start`, and each that those started. Say what an agent works for with `agent start --for docs/plans/x.md job.md`, and `agent stop docs/plans/x.md` stops all that work for that plan. `agent docs/plans/x.md` shows them first. If one does not stop, the command names it. With an adapter of your own, add `session` to it, as `.substrate/kinds/adapter.md` says.
+- **A plan ends on what has landed, and its goal gets the proof.** Write `Delivers: #2` in the step of a plan that completes part 2 of its goal. When all steps are in, run `python3 .substrate/substrate hear` and then `python3 .substrate/substrate plan done docs/plans/x.md`. It looks up that each pull request has merged, or that each commit is on your main branch, sets the plan to done and writes the links into the goal. If something has not merged, it says what and changes nothing.
+- **Three things that passed before are refused now.** You cannot set a plan to `done` when a step has no `Landed:` line, or when its pull request is known not to have merged. `plan next` starts nothing from an approved plan that names nobody in `approved-by`. A draft plan whose `Goal:` line is a plain path has to make it a link, since a path led to no goal and nobody was told. Plans that are already done stay as they are.
+- **An agent that Claude starts gets your workflow's rules.** When a session that runs the workflow starts an agent without naming `worker.md` first, the start is stopped once and Claude is told the line to add. To start an agent that should know nothing of the workflow, begin its description with `Blind`. Sessions that do not use the workflow notice nothing.
+- **It was tested with a stand-in for Claude Code.** No real run was stopped with it yet, so look at `agent` once after your first stop.
+
+### Fixed
+
+- **Taking away or moving a file now names every file that still points at it.** It did so for a link in the text, and said nothing of a field, such as `depends-on: docs/refunds.md` or `requires: 6404`. Now a commit and `changed` name those too. Where the type declares the field as a link, the commit is refused until that link is changed, since the check would fail after it.
+
 ## 0.29.1
 
 ### Fixed

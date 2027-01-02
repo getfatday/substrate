@@ -67,6 +67,7 @@ class System:
     notes: Mapping[str, str] = field(default_factory=dict)  # by moment, why it never happens, where no answers are saved for it
     links: re.Pattern[str] | None = None  # the links that lead to its things. Group 1 is the thing's id
     states: Mapping[tuple[str, str], str] = field(default_factory=dict)  # by type and state, one of MEANS
+    session: str = ""  # for a harness, the variable that holds which of its sessions a command was typed in
 
     @property
     def folder(self) -> Path:
@@ -99,9 +100,11 @@ def read(inst: Instance) -> tuple[System, Wrong]:
             wrong.append((f"`name` is `{inst.id}`, and the file is {inst.file.name}", f"write `name: {inst.file.stem}`, since its folder goes by that name too"))
         if bad := next((n for n, k in enumerate(keys, 1) if not ENV.fullmatch(k)), None):  # not shown, since it may be a key
             wrong.append((f"number {bad} of its `keys` is no name of an environment variable", "write the name alone, such as TICKETS_TOKEN, or TICKETS_TOKEN? for one it can do without, and never the key itself"))
+        if (session := f.get("session")) and not (isinstance(session, str) and ENV.fullmatch(session) and session[-1] != "?"):
+            wrong.append((f"`session` is `{session}`, which is no name of an environment variable", "write the name alone, such as CREW_SESSION"))
         if not isinstance(wait, int) or wait < 1:
             wrong.append((f"`wait` is {wait}", "give the seconds a program has, 1 or more"))
-    return System(inst.id, inst.path, inst.file, abilities, cannot, tuple(k for k in keys if k[-1:] != "?"), tuple(k[:-1] for k in keys if k[-1:] == "?"), wait, things, notes, links, states), wrong
+    return System(inst.id, inst.path, inst.file, abilities, cannot, tuple(k for k in keys if k[-1:] != "?"), tuple(k[:-1] for k in keys if k[-1:] == "?"), wait, things, notes, links, states, str(f.get("session") or "")), wrong
 
 
 def _links(pattern: object, abilities: Collection[str], states: Mapping[tuple[str, str], str], wrong: Wrong) -> re.Pattern[str] | None:

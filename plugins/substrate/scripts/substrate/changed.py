@@ -31,12 +31,12 @@ from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
-from . import behind, bind, dispatch, git, githooks, graph, heard, kindskill, parse, provenance, validate
+from . import behind, bind, dispatch, git, githooks, graph, heard, kindskill, parse, provenance, steps, validate
 from .adapter import NoAnswer
 from .files import Files
 from .git import Git
 from .heard import Outside
-from .model import BUILTIN, DEPENDS_ON, NESTED, TESTED, TEXT_KINDS, WRITTEN, Behind, HookKind, Kind, Manifest, Note, Violation, linked_from
+from .model import BUILTIN, DEPENDS_ON, NESTED, TESTED, TEXT_KINDS, WRITTEN, Behind, HookKind, Kind, Link, Manifest, Note, Source, Violation, linked_from
 
 WRITES = "scripts/substrate/define.py"  # what the stamp of a file that `define` wrote gives as its source
 HEARD = ("document-created", "document-updated", "lifecycle-changed")  # the events a difference between two commits can be
@@ -175,6 +175,25 @@ def changes(now: State, rev: str) -> Iterator[Seen]:
             yield Seen(Change(p, thing.type, "moved", was), said, before, thing.state)
 
 
+def _left(now: State, c: Change, said: str) -> Iterator[tuple[Link, bool]]:
+    """Each field of a file that led to the one this change took away or moved, and leads nowhere now, and whether its type
+    declares that field. A field may name a file by its number or its name, so the file as it was says which ones meant it."""
+    kind, old = now.report.kinds.get(c.type), now.root / (c.was or c.path)
+    ghost = bind.read(old, now.root, kind, said)[0] if kind else None
+    if ghost is None:
+        return
+    every = {**BUILTIN, **now.report.kinds}
+    here, there = (validate.Context.of(every, things, now.report.manifest.discriminator) for things in (now.report.instances, [ghost]))
+    for i in now.report.instances:
+        for f, v in validate.link_values(i, every[i.kind]) if i.kind in every else ():
+            if here.resolve(f.target, v, i.path) is None and there.resolve(f.target, v, i.path):
+                yield Link(i.path, f.name, v), f.source is not Source.PATH or f.required  # its path alone claims no file
+    still = {(path, value) for path, value, source in behind.dependencies(now.report.instances, here) if source}
+    for path, value, source in behind.dependencies(now.report.instances, there):
+        if source == ghost.path and (path, value) not in still:
+            yield Link(path, DEPENDS_ON, value), False
+
+
 def broken(now: State, found: Iterable[Seen]) -> Iterator[Next]:
     """Each link these changes leave leading nowhere: one they wrote, or one to a file they took away or moved. One in a
     markdown file with no type is told and refuses nothing, since no type says what such a file must hold."""
@@ -186,6 +205,10 @@ def broken(now: State, found: Iterable[Seen]) -> Iterator[Next]:
         for link in now.graph.to(c.path if c.move == "gone" else c.was) if c.was or c.move == "gone" else ():
             lost.add(link)
             yield Next(c.path, f"`{link.source}` still names `{link.target}`", "change that link", typed(link))
+        for link, declared in _left(now, c, said[c.path]) if c.was or c.move == "gone" else ():
+            if link.source not in {x.source for x in lost}:
+                lost.add(link)
+                yield Next(c.path, f"`{link.source}` still names it in `{link.field}`, as `{link.target}`", "change that link", declared)
         if c.was or c.move == "gone":
             old = PurePosixPath(c.was or c.path)
             ghost = graph.Thing(str(old), old.parent.name if old.name == "SKILL.md" else old.stem, c.type, "", "")
@@ -280,8 +303,11 @@ def follows(now: State, found: Iterable[Seen]) -> Iterator[Next]:
                     yield Next(c.path, f"`{c.type}` has a hook on {c.move}", (f"run `{h.skill}`" if h.skill else "") + (": " if h.skill and h.does else "") + h.does)
         if kind and kind.lifecycle and before != after and after and c.path in here and not kind.lifecycle.next(after):
             goal, left = validate.unproven(here[c.path], ctx)
-            named = [f"#{n}" for n, said in left.items() if said]
-            if named:
+            gives = {n for s in steps.read(here[c.path].prose) for n in s.delivers}
+            named = [f"#{n}" for n, said in left.items() if (n in gives if gives else said)]
+            if named and gives:
+                yield Next(c.path, f"`{goal}` has no proof yet for {', '.join(named)}", f"run `{steps.ME} done {c.path}`, which writes it")
+            elif named:
                 yield Next(c.path, f"`{goal}` has no proof yet for {', '.join(named)}", "link where each landed in its `Proof`")
         event = {"new": "document-created", "gone": "", "moved": ""}.get(c.move, "document-updated" if before == after else "lifecycle-changed")
         payload = {**(it.told.fields if it else {}), "path": c.path, "type": c.type, "from-status": before, "to-status": after}

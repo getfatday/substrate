@@ -9,7 +9,7 @@
 `python3 -m scripts.substrate.cli bring-in --kind KIND [PATH...] | bring-in --apply DRAFT` (bring_in.py)
 `python3 -m scripts.substrate.cli supersession scan|fix --portfolio ROOT [--type KIND]`   (supersession.py)
 `python3 -m scripts.substrate.cli contradiction --portfolio ROOT [...]`                   (contradiction.py)
-`python3 -m scripts.substrate.cli plan next|claim|land|release FILE [...]`                (steps.py)
+`python3 -m scripts.substrate.cli plan next|claim|land|release|done FILE [...]`           (steps.py)
 `python3 -m scripts.substrate.cli parts [PATH...] [--words | --tested WHERE | --same WHY]`  (parts.py)
 `python3 -m scripts.substrate.cli try [NAME] [--live]`                                   (try_adapter.py)
 `python3 -m scripts.substrate.cli hear [NAME] [--event FILE [--live]] [--json]`          (hear.py)
@@ -67,13 +67,13 @@ COMMANDS = {
     "index": "write the disclosure index beside the manifest, and again each type's skill that is behind",
     "routes": "write the routing table beside the manifest",
     "render": "write the library as each target adapter reads it, a folder per target beside the manifest",
-    "guard": "the PreToolUse hook: refuse an edit that breaks its file's kind (reads the hook's JSON on stdin)",
+    "guard": "the PreToolUse hook: refuse an edit that breaks its file's kind, and an agent started without the operator's rules (reads the hook's JSON on stdin)",
     "supersession": "scan or fix the supersedes and superseded-by links",
     "contradiction": "group the files that may contradict each other, as JSON",
     "inherit": "print the fields a new file takes from the parent a spawn marker names",
     "enrich": "propose values for a kind's link fields, and apply the confirmed ones",
     "bring-in": "make files written without Substrate files of a kind, with their content kept",
-    "plan": "say which steps of a plan can start, and record who holds each and where it landed",
+    "plan": "say which steps of a plan can start, record who holds each and where it landed, and give the goal its proof once all have",
     "parts": "show how the types, their skills, playbooks and files fit together, what each part is, and which texts to try again",
     "try": "hold an adapter to what every adapter must do, on its saved answers, and write down that it did",
     "hear": "ask the systems the manifest names what is there, or take an event, and say what changed and what that sets off",
@@ -139,7 +139,7 @@ def check(root: Path, manifest_path: Path, paths: tuple[Path, ...] = (), base: s
     before = then.get(*(i.path for i in instances if kinds.get(i.kind) and kinds[i.kind].lifecycle))
     told = told or heard.of(root, manifest, kinds)
     outside = told.instances()
-    ctx = validate.Context.of({**BUILTIN, **kinds}, definitions + instances + targets + outside, manifest.discriminator, before, then.rev, [t.path for t in targets], told.meant, one=not (base or git.joining(root)))
+    ctx = validate.Context.of({**BUILTIN, **kinds}, definitions + instances + targets + outside, manifest.discriminator, before, then.rev, [t.path for t in targets], told.meant, one=not (base or git.joining(root)), look=told.look)
     wanted = [p.resolve() for p in paths] or [root]
 
     def under(file: str) -> bool:
@@ -212,7 +212,7 @@ def check_as(root: Path, manifest_path: Path, name: str, paths: tuple[Path, ...]
     others = [i for i in instances if i.file.resolve() not in files]
     before = Git(root).get(*(i.path for i in checked if kind.lifecycle and i.file.resolve().is_relative_to(root)))
     told = heard.of(root, manifest, kinds)
-    ctx = validate.Context.of({**BUILTIN, **kinds}, definitions + others + targets + checked + told.instances(), manifest.discriminator, before, targets=[t.path for t in targets], elsewhere=told.meant, one=not git.joining(root))
+    ctx = validate.Context.of({**BUILTIN, **kinds}, definitions + others + targets + checked + told.instances(), manifest.discriminator, before, targets=[t.path for t in targets], elsewhere=told.meant, one=not git.joining(root), look=told.look)
     return Report(tuple(sorted(violations + validate.validate(checked, ctx))), tuple(checked), (), manifest, kinds)
 
 

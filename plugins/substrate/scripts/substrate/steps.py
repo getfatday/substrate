@@ -2,6 +2,7 @@
 `python3 -m scripts.substrate.cli plan claim FILE STEP --by WHO [--branch BRANCH] [--push]`
 `python3 -m scripts.substrate.cli plan land FILE STEP --at URL|COMMIT [--push]`
 `python3 -m scripts.substrate.cli plan release FILE STEP --why TEXT [--push]`
+`python3 -m scripts.substrate.cli plan done FILE`
 
 Runs an approved plan's steps in order. A step is a `## PR <id>` section. The plan file holds all
 of the state, so a session that starts cold needs nothing else to go on:
@@ -11,7 +12,8 @@ of the state, so a session that starts cold needs nothing else to go on:
     Landed: <url or commit>                         it arrived there
     Dropped: "<the owner's words>"                  the owner took it out, written by hand
 
-A step is done when every box is checked and nobody holds it, or when it is dropped. `next` says
+A step is done when every box is checked and nobody holds it, or when it is dropped. One whose `Landed:` link leads
+to what its system said is not merged is not done yet. `next` says
 which steps can start side by side: each one whose `Depends on:` steps are done, and whose `Files:`
 share nothing with a step that runs or comes before it in the list. A link on a `Depends on:` line is
 waited for too, such as a pull request of another repository. Whether that wait is over is read from
@@ -20,6 +22,11 @@ file. With `--push`, which works only on the plan's own branch, `plan/<slug>`, t
 it stands, edits not yet committed included, on the remote as one commit. Nothing here changes until
 the remote has it, so a push that fails leaves nothing to undo. Git refuses the push when another
 session moved first.
+
+A step's `Delivers: #12` names a part of the plan's goal that is there once the step has landed, as `Closes #12` in a pull
+request does for an issue. A `#12` anywhere else is a mention. `done` ends a plan, and only when each step that nobody
+dropped has landed: its link leads to what `hear` heard is merged, or its commit is on trunk. It then writes the link of
+each step that delivers a part into that part's `Proof`. It writes no proof over another, so it can run again.
 
 It exits 0 when done, 1 when the plan or another session refuses, and 2 when it cannot run.
 """
@@ -41,6 +48,7 @@ from pathlib import Path
 
 from . import git, parse
 from .git import GitError
+from .model import Instance
 
 try:
     import fcntl
@@ -53,6 +61,7 @@ STEP = re.compile(r"^## PR[ -]#?([\w.-]+)", re.M)
 WAITS = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?(?:\[[ xX]\][ \t]*)?\**Depends on\**:\**[ \t]*(.*(?:\n[ \t]+[^\s*+-].*)*)", re.M | re.I)
 WAITS_FOR_NONE = frozenset(("trunk", "main", "master", "nothing", "none", "-", "\N{EN DASH}", "\N{EM DASH}"))
 FILES = re.compile(WAITS.pattern.replace("Depends on", "Files"), re.M | re.I)
+DELIVERS = re.compile(WAITS.pattern.replace("Depends on", "Delivers"), re.M | re.I)
 BOX = re.compile(r"^[ \t]*[-*+][ \t]+\[([ xX])\][ \t]*(.*(?:\n[ \t]+[^\s*+-].*)*)", re.M)
 LINK = re.compile(r"\[(?P<text>[^\]\n]*)\]\(<?(?P<url>https?://[^\s<>)]+)>?[^)\n]*\)|<?(?P<bare>https?://[^\s<>()\[\]`*\"'|,;]*[^\s<>()\[\]`*\"'|,;.:!?])>?")
 ASIDE = re.compile(r"(?<!\])\((?:[^()]|\([^()]*\))*\)")  # words in brackets, which may hold a link
@@ -60,8 +69,10 @@ MARK = re.compile(r"^(Held by|Left|Landed|Dropped): *(\S.*)$", re.M)
 HELD = re.compile(r"(.+), on `([^`]+)`, since \S+")
 LEFT = re.compile(r"`([^`]+)`")
 RUNS = ("approved", "in-progress")
+NO_GO = "nobody is named in its `approved-by`, so nobody has given the go"
 RULE = "depends-on"  # a type that lists this rule keeps steps in its files
-Look = Callable[[str], tuple[bool, str]]  # for a link: whether the wait for it is over, and what was last heard of it
+ME = "python3 .substrate/substrate plan"
+Look = Callable[[str], tuple[bool | None, str]]  # for a link: whether the wait for it is over, None when nobody knows, and what was last heard of it
 
 
 class Refused(Exception):
@@ -72,9 +83,9 @@ class CannotRun(Exception):
     """The file is no plan, or the repository's hook refused the change."""
 
 
-def unheard(link: str) -> tuple[bool, str]:
+def unheard(link: str) -> tuple[bool | None, str]:
     """What a caller that cannot tell says of a link."""
-    return False, "not checked"
+    return None, "not checked"
 
 
 def outside(line: str, known: Collection[str]) -> tuple[str, list[str]]:
@@ -129,6 +140,7 @@ class Step:
     start: int  # the prose line of its heading
     end: int  # the prose line after its last box, where a mark goes
     links: tuple[str, ...] = ()  # the things outside the plan that its `Depends on:` line links to
+    delivers: tuple[str, ...] = ()  # the parts of the goal, by number, that are there once it has landed
 
     @property
     def unchecked(self) -> list[str]:
@@ -190,13 +202,15 @@ def read(prose: str) -> list[Step]:
             start=prose.count("\n", 0, m.start()),
             end=prose.count("\n", 0, last) + 1,
             links=tuple(dict.fromkeys(link for line in WAITS.findall(text) for link in outside(line, known)[1])),
+            delivers=tuple(dict.fromkeys(n for line in DELIVERS.findall(text) for n in re.findall(r"#(\d+)\b", line))),
         ))
     return found
 
 
 def order(steps: list[Step], look: Look = unheard) -> dict[str, tuple[str, str]]:
     """What each step is, and why: `done`, `dropped`, `running`, `ready` or `waiting`."""
-    settled = {s.id for s in steps if s.settled}
+    away = {s.id: f"{at}: {says}" for s in steps if s.settled and "Dropped" not in s.marks and "://" in (at := s.marks.get("Landed", "")) for over, says in [look(at)] if over is False}
+    settled = {s.id for s in steps if s.settled and s.id not in away}
     known = {s.id for s in steps}
     out: dict[str, tuple[str, str]] = {}
     busy = [s for s in steps if "Held by" in s.marks and not s.settled]
@@ -204,7 +218,9 @@ def order(steps: list[Step], look: Look = unheard) -> dict[str, tuple[str, str]]
         first = [i for i in s.waits if i in known and i not in settled]
         heard = [] if s.settled or "Held by" in s.marks else [(link, *look(link)) for link in s.links]
         still = [", ".join(first)] * bool(first) + [f"{link}: {says}" for link, over, says in heard if not over]
-        if s.settled:
+        if s.id in away:
+            out[s.id] = ("waiting", f"for its own landing, {away[s.id]}")
+        elif s.settled:
             out[s.id] = ("dropped", s.marks["Dropped"]) if "Dropped" in s.marks else ("done", s.marks.get("Landed", "no `Landed:` line"))
         elif "Held by" in s.marks:
             out[s.id] = ("running", s.marks["Held by"] + ("" if s.unchecked else ", and every box is checked"))
@@ -239,7 +255,9 @@ class Plan:
             doc = parse.parse_document(text)
         except parse.ParseError as e:
             raise CannotRun(str(e)) from e
-        self.status = str((doc.frontmatter or {}).get("status", ""))
+        said = doc.frontmatter or {}
+        self.status = str(said.get("status", ""))
+        self.unsigned = self.status == "approved" and said.get("type") == "plan" and not str(said.get("approved-by") or "").strip()
         self.steps = read(doc.prose)
         if not self.steps:
             raise CannotRun("it has no `## PR <id>` section")
@@ -258,6 +276,8 @@ class Plan:
     def runs(self) -> None:
         if self.status not in RUNS:
             raise Refused(f"its status is `{self.status or 'not set'}`, and only an approved plan runs")
+        if self.unsigned:
+            raise Refused(NO_GO)
 
     def marked(self, step: Step, name: str, value: str) -> str:
         """The text with the step's mark set, in place of the ones it had."""
@@ -275,6 +295,14 @@ class Plan:
             at = next(n for n in range(1, self.first) if self.lines[n].startswith("status:"))
             self.lines[at] = "status: in-progress"
         return self
+
+
+def held(file: Path) -> list[Step]:
+    """The steps of a plan that somebody holds. None for a file that is no plan."""
+    try:
+        return [s for s in Plan(_read(file)).steps if "Held by" in s.marks and not s.settled]
+    except (OSError, UnicodeDecodeError, CannotRun, Refused):
+        return []
 
 
 def claim(text: str, id: str, who: str, branch: str | None, today: str, look: Look = unheard) -> str:
@@ -301,7 +329,7 @@ def land(text: str, id: str, at: str) -> str:
     step = plan.step(id)
     if step.settled and step.marks.get("Landed") == at:
         return text
-    if "Held by" not in step.marks:
+    if "Held by" not in step.marks and (not step.settled or "Dropped" in step.marks):  # a proven one may still say where it landed, or say it right
         raise Refused(f"nobody holds PR {id}, so claim it first")
     if not step.boxes or step.unchecked:
         raise Refused(f"PR {id} is not proven: check {', '.join(step.unchecked) or 'a box'} once you have seen it hold")
@@ -327,19 +355,22 @@ def report(text: str, look: Look = unheard) -> list[str]:
     plan = Plan(text)
     states = order(plan.steps, look)
     lines = rows(plan.steps, states)
+    outside_ = [s.id for s in plan.steps if states[s.id][0] == "waiting" and (s.links or s.settled)]
     count = {state: [i for i, (at, _) in states.items() if at == state] for state in ("done", "dropped", "running", "ready", "waiting")}
     lines.append(f"{len(plan.steps)} steps: " + ", ".join(f"{len(ids)} {state}" for state, ids in count.items() if ids))
     if not (count["running"] or count["ready"] or count["waiting"]):
-        lines.append("Every step is accounted for." + ("" if plan.status == "done" else " Set `status: done`."))
+        lines.append("Every step is accounted for." + ("" if plan.status == "done" else f" To end the plan and give its goal the proof, run `{ME} done` on this file."))
     elif plan.status not in RUNS:
         lines.append(f"Start nothing: the status is `{plan.status or 'not set'}`, and only an approved plan runs.")
+    elif plan.unsigned:
+        lines.append(f"Start nothing: {NO_GO}.")
     elif count["ready"]:
         lines.append(f"Start now, side by side: {', '.join(count['ready'])}.")
     elif count["running"]:
         lines.append(f"Start nothing until one of these lands: {', '.join(count['running'])}.")
-    elif not any(s.links for s in plan.steps if states[s.id][0] == "waiting"):
+    elif not outside_:
         lines.append("Nothing can start: the steps wait for each other, or do not say for what. `check --as plan` names them.")
-    if any(s.links for s in plan.steps if states[s.id][0] == "waiting"):
+    if outside_:
         lines.append("To ask again about what is outside the plan, run `python3 .substrate/substrate hear`.")
     return lines
 
@@ -485,13 +516,117 @@ def _landing(repo: Path, at: str) -> str:
     raise Refused("--at takes the URL or the commit where the step landed")
 
 
+def _trunk(repo: Path) -> str:
+    """The branch that work lands on, as this clone last fetched it. Empty when nothing here says which."""
+    names = git.line(repo, "for-each-ref", "--format=%(refname:short) %(symref:short)", "refs/remotes/origin", "refs/heads/main", "refs/heads/master", refused="").splitlines()
+    head = next((to for name, _, to in (n.partition(" ") for n in names) if to), "")
+    there = {n.partition(" ")[0] for n in names}
+    return head or next((n for n in ("origin/main", "origin/master", "main", "master") if n in there), "")
+
+
+def arrived(repo: Path, at: str, look: Look) -> tuple[bool | None, str]:
+    """Whether what a `Landed:` line names has arrived, None when nobody here can tell, and how that is known."""
+    if "://" in at:
+        return look(at)
+    trunk = _trunk(repo)
+    if not trunk or git.shallow(repo) or not git.line(repo, "rev-parse", "--verify", "--quiet", f"{at}^{{commit}}", refused=""):
+        return None, "not checked, since this clone does not hold both that commit and trunk"
+    on = git.line(repo, "merge-base", "--is-ancestor", at, trunk, refused="no") != "no"
+    return on, f"{'on' if on else 'not on'} {trunk}, as this clone last fetched it"
+
+
+def missing(s: Step, repo: Path, look: Look) -> tuple[bool | None, str]:
+    """What keeps a step from having landed, for a step that is checked and not dropped: True and why, None and why nobody
+    can tell, or False."""
+    if not (at := s.marks.get("Landed")):
+        return True, f"PR {s.id} does not say where it landed"
+    there, says = arrived(repo, at, look)
+    return (None if there is None else not there), f"PR {s.id} landed at {at}, which is {says}"
+
+
+def prove(goal: str, proofs: dict[str, str]) -> str:
+    """The goal with each of these in the `Proof` of the part with its number."""
+    try:
+        doc = parse.parse_document(goal)
+    except parse.ParseError as e:
+        raise CannotRun(f"its goal does not read: {e}") from e
+    lines, prose = goal.split("\n"), doc.prose.split("\n")
+    column, inside = None, False
+    for n, line in enumerate(prose, len(lines) - len(prose)):
+        inside = line.strip() == "## Parts" if line.startswith("## ") else inside
+        if not inside or not line.lstrip().startswith("|"):
+            continue
+        bars = [m.start() for m in re.finditer(r"(?<!\\)\|", line)]
+        cells = [line[a + 1:b].strip() for a, b in zip(bars, bars[1:])]
+        if column is None:
+            column = next((i for i, c in enumerate(cells) if c.casefold() == "proof"), None)
+        elif cells and cells[0] in proofs and column < len(cells):
+            lines[n] = f"{line[:bars[column] + 1]} {proofs[cells[0]]} {line[bars[column + 1]:]}"
+    return "\n".join(lines)
+
+
+def finish(file: Path) -> list[str]:
+    """End a plan whose steps have all landed, and give its goal the proof. What it did, a line each."""
+    from . import bind, cli, validate  # they read this module
+
+    root = next((p for p in file.parents if (p / ".substrate/manifest.md").is_file()), None)
+    if root is None:
+        raise CannotRun("no folder above it has a `.substrate/manifest.md`")
+    report = cli.check(root, root / ".substrate/manifest.md")
+    if report.manifest is None:
+        raise CannotRun("this repository's manifest does not read. `check` says why")
+    old = _read(file)
+    plan = Plan(old.replace("\r\n", "\n"))
+    if plan.status != "done":
+        plan.runs()
+    if other := newer(file, old.replace("\r\n", "\n")):
+        raise Refused(f"this copy is not the one that runs: run `git switch {other}` and `git pull` first")
+    if open_ := [f"PR {s.id} is {'still held' if 'Held by' in s.marks else 'not proven'}" for s in plan.steps if not s.settled]:
+        raise Refused(f"{', '.join(open_)}. `{ME} next` says what each waits for")
+    live = [s for s in plan.steps if "Dropped" not in s.marks]
+    if wrong := [why for s in live for gone, why in [missing(s, file.parent, report.heard.look)] if gone is not False]:
+        raise Refused("; ".join(wrong) + f". Say where a step landed with `{ME} land`, by its pull request or its commit on trunk. `python3 .substrate/substrate hear` asks about a pull request")
+
+    kind = report.kinds.get("plan")
+    inst = next((i for i in report.instances if i.file.resolve() == file), None) or kind and bind.read(file, root, kind)[0]
+    ctx = validate.Context.of(report.kinds, report.instances, report.manifest.discriminator)
+    goal, said = validate.served(inst, ctx) if inst else None, []
+    if goal is None and any(s.delivers for s in plan.steps):
+        raise Refused("a `Delivers:` line names parts of a goal, and its `Goal:` line leads to none in this repository")
+    if goal:
+        said = _credit(plan, file, goal, [*validate.unproven(inst, ctx)[1]], validate.parts(goal.prose))
+    if plan.status != "done":
+        file.write_bytes(_change(lambda text: re.sub(r"^status:.*$", "status: done", text, count=1, flags=re.M), old).encode("utf-8"))
+    return [f"{file.relative_to(root)}: every step has landed, and the plan is done", *said]
+
+
+def _credit(plan: Plan, file: Path, goal: Instance, left: list[str], parts: Collection[str]) -> list[str]:
+    """Write the proof of each part in `left` that the plan's steps delivered into the goal. One whose step was dropped
+    may be there in part, so its proof is for a person to write."""
+    gives = {n: [s for s in plan.steps if n in s.delivers] for s in plan.steps for n in s.delivers}
+    if strange := [f"#{n}" for n in gives if n not in parts]:
+        raise Refused(f"a `Delivers:` line names {', '.join(strange)}, and {goal.path} has no such part")
+    here = os.path.relpath(file, goal.file.parent).replace(os.sep, "/")
+    short = {n: [s.id for s in gives[n] if "Dropped" in s.marks] for n in left if n in gives}
+    proofs = {
+        n: ", ".join(dict.fromkeys(f"[merged]({at})" if "://" in at else f"[{at[:7]}]({here})" for at in (s.marks["Landed"] for s in gives[n])))
+        for n, dropped in short.items() if not dropped
+    }
+    said = [f"{goal.path}: #{n} gets no proof from here, since PR {', '.join(ids)} was dropped" for n, ids in short.items() if ids]
+    if proofs:
+        goal.file.write_bytes(_change(lambda text: prove(text, proofs), _read(goal.file)).encode("utf-8"))
+        said.append(f"{goal.path}: wrote the proof of {', '.join('#' + n for n in proofs)}")
+    rest = [f"#{n}" for n in left if n not in proofs]
+    return [*said, f"{goal.path}: " + (f"no proof yet for {', '.join(rest)}" if rest else "every part has its proof. Once its owner agrees, set `status: delivered`")]
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="substrate plan", description="Run an approved plan's steps in order.")
     sub = parser.add_subparsers(dest="action", required=True)
-    for name, says in (("next", "say what each step is, and which can start now"), ("claim", "take a ready step"), ("land", "record where a held step arrived"), ("release", "give a held step back")):
+    for name, says in (("next", "say what each step is, and which can start now"), ("claim", "take a ready step"), ("land", "record where a held step arrived"), ("release", "give a held step back"), ("done", "end a plan whose steps have all landed, and give its goal the proof")):
         one = sub.add_parser(name, help=says)
         one.add_argument("file", type=Path)
-        if name == "next":
+        if name in ("next", "done"):
             continue
         one.add_argument("step")
         one.add_argument("--push", action="store_true", help="put the file, with its edits, on the plan's own branch at the remote first (plan/<slug>)")
@@ -513,6 +648,10 @@ def main(argv: list[str]) -> int:
             print("\n".join(report(text, look)))
             if branch := newer(file, text):
                 print(f"This copy is not the one that runs: run `git switch {branch}` and `git pull`, then ask again.")
+            return 0
+        if args.action == "done":
+            with alone(file.parent):
+                print("\n".join(finish(file)))
             return 0
         if args.action == "claim":
             today = datetime.date.today().isoformat()

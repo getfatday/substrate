@@ -1,4 +1,4 @@
-"""`python3 .substrate/substrate guard`: the PreToolUse hook a host runs on Edit, Write and MultiEdit.
+"""`python3 .substrate/substrate guard`: the PreToolUse hook a host runs on Edit, Write and MultiEdit, and on Agent.
 
 Claude Code sends the tool call as JSON on stdin. The guard works out the text the file would hold
 once the tool runs, and refuses the call when that text breaks the file's kind in a way the file
@@ -21,6 +21,12 @@ It reads the kinds from the host's manifest at each call, so every lifecycle a k
 guarded with nothing to regenerate. Links and bundle paths wait for `check`: an agent often writes
 the file a link names after the link.
 
+A session that has the operator's rules hands them on to each agent it starts, in the first line of the prompt
+(`worker.md`). The guard refuses a start whose prompt has no such line, and says the line. Of 1,253 starts in our stored
+runs 180 had none. 50 of those were right: an agent that tries a text must not know whose text it is. So a start whose
+`description` begins with `Blind` goes ahead. Its agent never sees that field, and starts what it likes. A session that never read the rules, and a
+host without the library, start what they like.
+
 The verdict follows Claude Code's hook contract. A refusal is JSON on stdout,
 `hookSpecificOutput.permissionDecision: deny` with the reason Claude reads, and exit 0. Anything
 else is silence and exit 0, which decides nothing, so the call goes on to the permission check.
@@ -42,6 +48,9 @@ from .files import ignored
 from .model import BUILTIN, MANIFEST, Instance, Kind, Role, Rule, Violation
 
 TOOLS = ("Edit", "Write", "MultiEdit")
+STARTS = ("Agent", "Task")  # the tool that starts an agent in a session, which was `Task` before Claude Code 2.1.63
+RULED = b"worker.md before anything else"  # what a session has in its transcript once it has the rule
+BLIND = "blind"
 # The rules that read one file alone, by the part of the file each reads: the frontmatter, then the
 # body. status-transition is replaced by the one-step rule below.
 PARTS = (("field-required", "field-type", "field-unknown"), ("section-required",))
@@ -227,21 +236,45 @@ def verdict(root: Path, call: Call) -> list[Violation]:
     return sorted(found)
 
 
-def deny(violations: list[Violation]) -> dict:
-    """The PreToolUse output that refuses the call, with the reason Claude reads."""
+def unruled(root: Path, payload: object) -> str:
+    """Why a session may not start this agent: it has the operator's rules, and the prompt does not hand them on. Empty allows it."""
+    if not isinstance(payload, dict) or payload.get("tool_name") not in STARTS:
+        return ""
+    args, transcript = payload.get("tool_input") or {}, Path(str(payload.get("transcript_path") or ""))
+    if "worker.md" in str(args.get("prompt") or "").strip().partition("\n")[0] or str(args.get("description") or "").casefold().startswith(BLIND):
+        return ""
+    if agent := payload.get("agent_id"):  # an agent of the session starts one. Its own words are beside the session's
+        transcript = transcript.with_suffix("") / "subagents" / f"agent-{agent}.jsonl"
+    rules = validate.find(root, validate.OPERATOR)
+    if not rules or not transcript.is_file():
+        return ""
+    with open(transcript, "rb") as lines:
+        if not any(RULED in line for line in lines):
+            return ""
+    return (f"Substrate's guard stopped this start: the prompt does not give the agent the operator's rules. Start it again with this as the first line:\n{validate.hand_on(root, rules)}\n"
+            "Only for an agent that has to know nothing of the workflow, such as one that tries a text, leave the line out and begin `description` with `Blind: `.")
+
+
+def refusal(violations: list[Violation]) -> str:
     lines = [f"{v.file}: {v.rule_id}: {v.message}. Fix: {v.fix_hint}." for v in violations]
-    reason = "\n".join(["Substrate's guard refused this edit, since it breaks the file's kind:", *lines])
+    return "\n".join(["Substrate's guard refused this edit, since it breaks the file's kind:", *lines])
+
+
+def deny(reason: str) -> dict:
+    """The PreToolUse output that refuses the call, with the reason Claude reads."""
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}
 
 
 def main(root: Path, stdin: TextIO, stdout: TextIO, stderr: TextIO) -> int:
     """Read a hook payload, and print a refusal when the call breaks its file. Exit 1 only on the guard's own failure."""
     try:
-        c = call(json.load(stdin))
+        payload = json.load(stdin)
+        c = call(payload)
         found = verdict(root, c) if c else []
+        reason = refusal(found) if found else unruled(root, payload)
     except Exception:
-        stderr.write("substrate guard: the guard failed, so the edit goes ahead unchecked.\n" + traceback.format_exc())
+        stderr.write("substrate guard: the guard failed, so the call goes ahead unchecked.\n" + traceback.format_exc())
         return 1
-    if found:
-        stdout.write(json.dumps(deny(found)) + "\n")
+    if reason:
+        stdout.write(json.dumps(deny(reason)) + "\n")
     return 0

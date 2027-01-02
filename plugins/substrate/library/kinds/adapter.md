@@ -126,6 +126,8 @@ The workflow library is written in Cursor's names, and its own Claude Code doc, 
 
 An agent is a thing, so `list` and `get` say how it is. Its `state` is `working`, `blocked`, which waits for a person, `done`, which waits for its next prompt, `stopped` or `failed`. Its `extra` holds the name it was started with, as in `"extra": {"as": "agent-1a2b3c4d"}`, because one whose start gave no answer is looked for by that.
 
+`session`, optional, names the environment variable that tells a command in which session of the harness it was typed, as in `session: CREW_SESSION`. Each agent's `extra` then holds the value that the variable has in it, as in `"session": "7c5-01"`. So an agent that one of these starts is known as its own, and `agent stop` takes it along. Without `session`, a stop reaches what such an agent started only through the plan that `start --for` names.
+
 The other three act. Each starts once, with one line:
 
 ```
@@ -209,6 +211,7 @@ The same rules hold for every harness.
 | keys | list | no | frontmatter | |
 | wait | number | no | frontmatter | |
 | links | string | no | frontmatter | |
+| session | string | no | frontmatter | |
 | capabilities | record | no | table | Capabilities |
 | names | record | no | table | Names |
 | abilities | record | no | table | Abilities |

@@ -7,6 +7,7 @@ skills: .claude/skills
 contract: 1
 keys: [ANTHROPIC_API_KEY?, ANTHROPIC_AUTH_TOKEN?, ANTHROPIC_BASE_URL?, CLAUDE_CODE_OAUTH_TOKEN?, CLAUDE_CONFIG_DIR?]
 wait: 150
+session: CLAUDE_CODE_SESSION_ID
 ---
 
 # Claude Code
@@ -43,6 +44,7 @@ What a program outside a session can do with Claude Code's background sessions, 
 - `--bg` takes its prompt as an argument and no other way, and every user of the machine can read those. So the session gets the path of a file with the prompt.
 - No command gives a prompt to a session that is working. The `SendMessage` tool does, for an agent in another session, and so does a person who attaches to it. So `send` answers `cannot` and says this.
 - A background session may make a work tree of its own, under `.claude/worktrees/`, and commit its work there on a branch. The one that was started did. `claude agents` names that folder only while the session's process lives.
+- Claude Code sets `CLAUDE_CODE_SESSION_ID` in each command that a session runs, to the `sessionId` that `claude agents` lists. So an agent that types `agent start` is known.
 - `claude -p` starts one too and is not used. It skips the question whether the folder is trusted, and it ends with its answer, so nobody can stop it by an id.
 
 ## Saved
