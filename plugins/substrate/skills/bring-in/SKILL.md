@@ -9,7 +9,7 @@ allowed-tools: [Read, Write, Edit, Bash, Glob, Grep]
 
 You turn files that already exist into files of a kind. You decide what each part of a file is, and the script moves the text, so nothing is retyped. It refuses to write a file that would lose a line of the original or fail a rule of its kind.
 
-`scripts/run.py` is in this skill's folder. Run it from the root of the repository the files go into. That repository needs a `.substrate/manifest.md`: without one, offer `/substrate:map`, or `/substrate:define` for a single kind, and stop.
+`scripts/run.py` is in this skill's folder. Run it from the root of the repository the files go into. That repository needs a `.substrate/manifest.md`: without one, offer `/substrate:setup`, and stop.
 
 ## Draft
 

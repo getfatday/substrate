@@ -35,7 +35,8 @@ Each artifact gets the first state that holds, against what this run's sources w
                  Files that only took Windows line endings, as git can give them, still hash to
                  their stamp, and upgrade writes them with the source's.
     hand-edited  otherwise. Upgrade keeps it, and says how to take the source's version
-                 (--overwrite) or keep the host's for good (--detach).
+                 (--overwrite) or keep the host's for good (--detach). A bundle that holds the
+                 source's files and only lacks some counts as stale for setup, which asks first.
 
 A bundle folder the host moved keeps its stamp, so upgrade judges it where the host put it, by the
 states above, and reports the move on its line. It writes nothing where the source would have.
@@ -98,7 +99,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
@@ -181,6 +182,7 @@ class Plan:
     untracked: tuple[str, ...] = ()  # skills and commands the host holds with no stamp: listed and left
     available: tuple[str, ...] = ()  # the source's templates the host has not taken, as BUNDLE paths: listed
     targets: Targets | None = None  # the harnesses each kind's skill renders for, and those found but not targeted
+    fresh: bool = False  # the host holds no manifest and nothing these sources wrote
 
     @property
     def conflicts(self) -> tuple[Step, ...]:
@@ -284,12 +286,13 @@ def writes(host: Path, h: Held, a: Artifact, now: str, overlay: Mapping[str, byt
     return out
 
 
-def judge(host: Path, h: Held, source: Source, a: Artifact | None, now: str, gone: bool = False, overlay: Mapping[str, bytes] = MappingProxyType({}), orphaned: bool = False) -> tuple[State, list[Step]]:
+def judge(host: Path, h: Held, source: Source, a: Artifact | None, now: str, gone: bool = False, overlay: Mapping[str, bytes] = MappingProxyType({}), orphaned: bool = False, mend: bool = False) -> tuple[State, list[Step]]:
     """The artifact's state, and the steps that would make it the source's (empty when there are none).
 
     `gone` says the source's version of it is no file at all (_gone), such as an agent once the
     host no longer holds the rendered library. `orphaned` says its input is gone from the host,
-    such as a kind's skill once the manifest no longer registers the kind.
+    such as a kind's skill once the manifest no longer registers the kind. `mend` takes a bundle
+    that only lost files as the source's to put back, not as a hand edit.
     """
     if h.stamp.tier is Tier.DETACHED:
         return State.DETACHED, []
@@ -308,7 +311,9 @@ def judge(host: Path, h: Held, source: Source, a: Artifact | None, now: str, gon
     steps = writes(host, h, a, now, overlay)
     if all(s.action is Action.SAME for s in steps):
         return State.CURRENT, []
-    return (State.STALE if h.pristine or a.unstamped() in (h.files, provenance.plain(h.files)) else State.HAND_EDITED), steps
+    want, have = a.unstamped(), (h.files, provenance.plain(h.files))
+    theirs = h.pristine or want in have or (mend and any(x.items() <= want.items() for x in have))
+    return (State.STALE if theirs else State.HAND_EDITED), steps
 
 
 def _acting(steps: list[Step]) -> list[Step]:
@@ -547,8 +552,11 @@ def _replaced(host: Path, artifacts: list[Artifact], held: list[Held], sources: 
     return out
 
 
-def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), overwrite: tuple[str, ...] = (), detach: tuple[str, ...] = (), now: str | None = None, ci: bool = False, library: bool = False, names: tuple[str, ...] | None = None) -> Plan:
-    """What a run would do to the host. Raises UpgradeError or MaterializeError when it cannot plan."""
+def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), overwrite: tuple[str, ...] = (), detach: tuple[str, ...] = (), now: str | None = None, ci: bool = False, library: bool = False, names: tuple[str, ...] | None = None, parts: Collection[str] | None = None) -> Plan:
+    """What a run would do to the host. `parts` is for setup: it names what the
+    host is to take besides what it holds, `library` or a template. That run also puts back each
+    file a bundle or the library lost, and leaves out the warning that the plugin lists the
+    library's agents too, which asks nothing of a person. Raises UpgradeError or MaterializeError when it cannot plan."""
     host = host.resolve()
     now = now or materialize.utc_now()
     substrate = Source.at(materialize.SUBSTRATE)
@@ -574,6 +582,7 @@ def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), 
     source = Source.at(plugin) if plugin is not None else substrate
     sources = {s.name: s for s in (substrate, source)}
     ours = [h for h in found if h.stamp.factory in sources]
+    fresh = not ours and not (host / materialize.MANIFEST).exists()
     others = [f"{h.path}: from {h.stamp.factory} {h.stamp.factory_version}, which this run does not hold; name it with --plugin to upgrade it" for h in found if h.stamp.factory not in sources]
     # What came with the rendered library: its agents and the router. Each goes once
     # the library does.
@@ -584,17 +593,23 @@ def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), 
         if h.stamp.factory == source.name and h.entry.endswith("/" + BUNDLE) and h.stamp.tier is Tier.MATERIALIZED and (source.root / h.stamp.source).is_file() and h.entry not in companions
     ]
     ci = ci or any(h.entry == "/".join(materialize.CI) and h.stamp.factory == substrate.name for h in ours)
+    setup = parts is not None
+    if setup:  # a library or a template that lost its stamped file still stands there
+        library = "library" in parts or (host / materialize.LIBRARY_HOME / f"workflow.{materialize.LIBRARY_TARGET}").is_dir()
     library = library or any(h.entry.startswith(materialize.LIBRARY_HOME + "/") and h.stamp.factory == substrate.name for h in ours)
     own = materialize.own_kinds(host, materialize.host_manifest(host, overlay))
     harnesses, name = _library_as_held(ours, materialize.host_manifest(host, overlay), names, materialize.host_name(host, overlay))
     quiet = materialize.quiet_kinds(host, materialize.host_manifest(host, overlay), name) if library else {}
-    b = materialize.keep_own(materialize.build(plugin, tuple(dict.fromkeys(p.as_posix() for p in [*bundled, *map(PurePosixPath, bundles)])), ci, library, name, harnesses, quiet), own)
     # A template the source offers is available while no stamp came from it, this run does not
     # bring it, and no skill of the host's holds its name, which taking it would conflict with.
     taken = {PurePosixPath(h.stamp.source).parent.as_posix() for h in ours if h.stamp.factory == source.name}
-    taken |= {PurePosixPath(a.origin).parent.as_posix() for a in b.artifacts if a.source == source}
     offered = (f"{materialize.TEMPLATE_HOME}/{n}" for n in materialize.templates(source))
     available = tuple(t for t in offered if t not in taken and PurePosixPath(t).name not in COVERED and not (host / materialize.SKILLS_HOME / PurePosixPath(t).name / BUNDLE).exists())
+    if setup:
+        bundles = (*bundles, *(t for t in available if (name_of := PurePosixPath(t).name) in parts or (host / materialize.SKILLS_HOME / name_of).is_dir()))
+    bundles = tuple(dict.fromkeys(p.as_posix() for p in [*bundled, *map(PurePosixPath, bundles)]))
+    available = tuple(t for t in available if t not in bundles)
+    b = materialize.keep_own(materialize.build(plugin, bundles, ci, library, name, harnesses, quiet), own)
     taking, keeping = _selected(host, overwrite, ours, "overwrite"), _selected(host, detach, ours, "detach")
     if taking & keeping:
         raise UpgradeError(f"{sorted(taking & keeping)[0]}: named by both --overwrite and --detach")
@@ -618,7 +633,7 @@ def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), 
             a = replace(a, home=PurePosixPath(h.entry).parent.as_posix())
         why = _gone(h, a, companions, library, routers, registered, aimed.homes)
         orphaned = _rendered(h) and a is None and registered is not None and _kind(h) not in registered and not why
-        state, run = judge(host, h, src, a, now, bool(why), overlay, orphaned)
+        state, run = judge(host, h, src, a, now, bool(why), overlay, orphaned, setup)
         note = (f"moved from {moved}, " if moved else "") + _note(state, h, src, run, why)
         diff = _diff(host, run, overlay) if state is State.HAND_EDITED and h.entry not in keeping else ""
         if h.entry in keeping and state is not State.DETACHED:
@@ -637,7 +652,7 @@ def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), 
         verdicts.append(Verdict(path, State.NEW, a.source.name, "", a.source.version, f"{a.source.name} {a.source.version}, {_counts(run)}"))
         steps += _acting(run)
 
-    steps += _acting(materialize.settings(host, b.hooks) + materialize.gitignore(host))
+    steps += _acting(materialize.settings(host, b.hooks) + materialize.gitignore(host) + (materialize.host_hook(host) if fresh else []))
     text = overlay[materialize.MANIFEST].decode("utf-8") if materialize.MANIFEST in overlay else None
     steps += _acting(materialize.manifest(host, b, sorted({a.path for a in [*b.artifacts, *defined, *kinds] if a.origin != materialize.ROUTER} | {h.entry for h in found if h.stamp.source not in materialize.ROUTERS}), now, text))
     materialize.leaks(steps)
@@ -648,18 +663,26 @@ def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), 
     skills |= {a.path: a.origin for a in b.artifacts if a.source == source and a.entry == BUNDLE and a.origin != materialize.ROUTER}
     materialize.single_tier(source, {p: (materialize.held(host, steps, p) or "", origin) for p, origin in skills.items()})
     agents = {h.entry for h in ours if h.entry in companions and h.stamp.source not in materialize.ROUTERS} | {a.path for a in b.artifacts if a.home == materialize.AGENTS_HOME}
-    warnings = unread + unreadable + materialize.clashes(own) + materialize.quieted({k: v for k, v in quiet.items() if k not in own}) + materialize.twice(host, steps, substrate, agents)
-    return Plan(tuple(verdicts), tuple(steps), tuple(others), b.left_out, tuple(warnings), migrated, tuple(f"{p}: {why}" for p, why in sorted(malformed.items())), _untracked(host, found, malformed), available, aimed)
+    warnings = unread + unreadable + materialize.clashes(own) + materialize.quieted({k: v for k, v in quiet.items() if k not in own}) + ([] if setup else materialize.twice(host, steps, substrate, agents))
+    return Plan(tuple(verdicts), tuple(steps), tuple(others), b.left_out, tuple(warnings), migrated, tuple(f"{p}: {why}" for p, why in sorted(malformed.items())), _untracked(host, found, malformed), available, aimed, fresh)
 
 
-def upgrade(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), overwrite: tuple[str, ...] = (), detach: tuple[str, ...] = (), now: str | None = None, ci: bool = False, library: bool = False, names: tuple[str, ...] | None = None) -> Plan:
-    """Plan the run, and apply it when nothing conflicts, then write the index."""
-    result = plan(host, plugin, bundles, overwrite, detach, now, ci, library, names)
+def carry_out(host: Path, result: Plan, proof: Callable[[Path], None] = lambda host: None) -> Plan:
+    """Apply a plan when nothing conflicts, then write the index. When a write, the index or `proof`,
+    which looks at the host the run leaves, raises, every file is put back."""
     if result.conflicts:
         return result
-    materialize.apply(host.resolve(), result.steps)
-    written = materialize.write_index(host.resolve())
+    host = host.resolve()
+    with materialize.put_back(host, [*(s.path for s in result.steps), materialize.INDEX]):
+        materialize.apply(host, result.steps)
+        written = materialize.write_index(host)
+        proof(host)
     return replace(result, steps=result.steps + ((written,) if written and written.action is Action.WRITE else ()))
+
+
+def upgrade(host: Path, *args, **options) -> Plan:
+    """Plan the run as plan() does, and carry it out."""
+    return carry_out(host, plan(host, *args, **options))
 
 
 UNTRACKED = "no provenance stamp, so upgrade leaves it alone"

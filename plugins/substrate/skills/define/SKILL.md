@@ -15,13 +15,13 @@ You interview the user about one kind of file, then run the generator. The gener
 - A type the document plugin defines, `.config/documents/types/<name>.md`, that the manifest does not register: generate the kind from that definition, as "From the document plugin's type" says. The definition is the user's answers, so there is no interview and no draft to confirm.
 - A file of a kind came out wrong, or a person says what is wrong with the files a kind's skill writes: follow "Learn from a mistake".
 - `migrate`, or a request to move every type the document plugin defines onto Substrate: follow "Migrate a document-plugin host".
-- `init`: set Substrate up, as step 1 below does. If `.substrate/manifest.md` exists already, say Substrate is already set up there, and change nothing.
+- `init`: follow `../setup/SKILL.md`.
 
 The user should spend a few minutes and answer mostly "yes". Propose, never quiz. Every question carries a draft the user can accept as it stands.
 
 ## Before the first question
 
-1. Read `.substrate/manifest.md`. If it does not exist, Substrate is not set up in this repository, and a kind needs its manifest: say so in one line, run `python3 scripts/run.py materialize .` from this skill's folder, and continue. If `python3 scripts/run.py check` fails on the manifest with a fix that names upgrade, the repository holds an earlier Substrate's files: with their go-ahead, run `python3 scripts/run.py upgrade . --dry-run`, show them the plan, then run it without `--dry-run`, and continue.
+1. Read `.substrate/manifest.md`. If it does not exist, or `python3 scripts/run.py check` fails on the manifest with a fix that names upgrade, follow `../setup/SKILL.md`, and come back here once its plan is written. A request for a kind is no yes to that plan.
 2. Note the kinds the manifest registers, so you never propose a name that exists.
 3. If the user named a folder or the files exist already, list them and read up to three. Draft from what they hold: their frontmatter keys, their `##` headings and their status values. Say what you found in one line.
 4. If the user named a type the document plugin defines, follow "From the document plugin's type" instead of the interview.
@@ -42,7 +42,7 @@ The plugin generates a type's skill from its definition at once, and so does thi
 
 ## Migrate a document-plugin host
 
-For every type at once, run `python3 scripts/run.py migrate --root .` from this skill's folder, after step 1 of "Before the first question" has set Substrate up. Do it in this turn, without asking first. It defines a kind for each type by the same table, names a type that a command reaches first `local-<name>` and rewrites the `type:` line of that type's files, replaces each skill the plugin generated with the kind's skill, keeps any other skill of the same name, and writes the report `.substrate/migration.md`. Each Collections row it writes says `typed`, so a kind's glob binds only the files whose `type:` names it, as the plugin checked them. A second run writes nothing.
+For every type at once, and after step 1 of "Before the first question", run `python3 scripts/run.py migrate --root .` from this skill's folder. It prints a plan and writes nothing. Send the plan as it is printed, and wait for a yes to it. Then run the same command with `--yes <id>` from the plan. If it prints another plan, something changed since: send that one and wait again.
 
 Then report from `.substrate/migration.md`, in a few lines: how many kinds it defined, each rename with its file count, each skill it kept, each type it did not migrate with why, how many lines it could not read, and the keys a kind's files hold that its definition never names, with the most files first: offer to declare each as a field. Exit 1 means some types were not migrated: offer to fix each, one at a time, through "From the document plugin's type". Exit 2 means the host cannot be used, and nothing was written: show the message. Never edit the plugin's files to make a type migrate.
 
@@ -130,7 +130,7 @@ A log a helper appends to, one record per row, is a tsv kind: `"format": "tsv"`,
 3. Show the user the generator's output as it printed it. Then explain each line in plain words:
 	- `write` lines name the files it wrote. The run writes another kind's skill again when the new kind links to that kind or hosts it, since that skill lists what consumes it.
 	- `warn` lines name what the run wrote that does nothing yet: a link or a child that names a kind the host does not define, which resolves once that kind is defined, or a heading of the logic file that declares nothing. Offer to define the missing kind next.
-	- `keep` lines name another kind's skill that a person edited, so the run left it. `/substrate:upgrade` shows what it would write. `conflict` lines name a file it refused to replace, because a person edited it or Substrate did not write it. Nothing was written, so ask the user which copy to keep.
+	- `keep` lines name another kind's skill that a person edited, so the run left it. `/substrate:setup` shows what it would write. `conflict` lines name a file it refused to replace, because a person edited it or Substrate did not write it. Nothing was written, so ask the user which copy to keep.
 	- A `check` violation in an existing file means the new kind binds that file and the file does not fit yet. Offer to fix the file, or to change the kind.
 	- A `trigger-shared` violation names a trigger that two kinds list, or that is another skill's name, so a request that uses it could reach either. Offer to drop it from one kind's `triggers` and run the generator again.
 	- A `note` line for the new kind's collection means no file of the kind exists yet. The check passes, and the note goes away with the first file. Say so in one line. Do not write a placeholder, or a first file the user has not asked for.

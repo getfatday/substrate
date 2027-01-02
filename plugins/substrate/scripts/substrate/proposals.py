@@ -15,8 +15,10 @@ files, the fields and sections a new kind would declare, and every violation `ch
 report once the kinds exist. It writes that view to `.substrate/proposals.md`, so the
 confirmation step can be read in full.
 
-`propose` and `show` write only those two files. `confirm` is the only step that writes a kind.
-It materializes Substrate when the host lacks it, adds the draft's ignore globs to the manifest,
+Each step runs in a host that setup.py has set up, and names setup in any other, so it never
+writes an install nobody was shown. `propose` leaves out the files Substrate wrote and those a
+collection binds already. `propose` and `show` write only those two files. `confirm` is the only
+step that writes a kind. It adds the draft's ignore globs to the manifest,
 binds a row named after a kind the host already has (Substrate's `skill`, say) to that kind, and
 writes each new kind with define's generator (define.py) from answers it keeps at
 `.substrate/kinds/<name>/answers.json`. A re-run changes nothing.
@@ -34,7 +36,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import bind, define, index, map_probe, materialize, parse, validate
+from . import bind, define, index, map_probe, parse, provenance, validate
 from .model import BUILTIN, Collection, Kind, Manifest, Violation
 
 SUBSTRATE = Path(__file__).resolve().parents[2]
@@ -195,7 +197,8 @@ def _ignore_globs(ignored: dict[str, str]) -> tuple[str, ...]:
 
 
 def draft_from_map(root: Path) -> Draft:
-    result = map_probe.map_repo(str(root))
+    bound = [bind.glob_regex(c.glob) for c in load_host(root).manifest.collections]
+    result = map_probe.map_repo(str(root), lambda p: provenance.wrote(root, p) or any(rx.fullmatch(p) for rx in bound))
     names = _names(result.proposals)
     rows = tuple(Row(n, p.glob, f"The files that match `{p.glob}`.", p.signals["anchor"]) for n, p in zip(names, result.proposals))
     return Draft(rows, _ignore_globs(result.ignored))
@@ -241,7 +244,7 @@ class Survey:
 
 @dataclass(frozen=True)
 class Host:
-    manifest: Manifest  # the host's manifest, or the starter a first confirm writes
+    manifest: Manifest  # the host's manifest, or an empty one
     kinds: dict[str, Kind]  # the kinds it registers, flattened
     definitions: list  # their definition files, read as instances
 
@@ -375,7 +378,7 @@ def survey(root: Path, draft: Draft) -> Survey:
     ignored, taken, unmapped = [], [], []
     members: list[list[str]] = [[] for _ in draft.rows]
     for path, file in bind.walk(root, host_rx):
-        if file in skip or path.startswith(bind.HOME):  # Substrate's own files are no kind of the host's
+        if file in skip or path.startswith(bind.HOME) or provenance.wrote(root, path):  # Substrate's own files are no kind of the host's
             continue
         files[path] = file
         if _ignored(path, draft_rx):
@@ -528,7 +531,13 @@ def _write(path: Path, text: str) -> None:
     tmp.replace(path)
 
 
+def _installed(root: Path) -> None:
+    if not (root / MANIFEST).is_file():
+        raise DraftError("Substrate is not set up here. Set it up first, with the setup skill (/substrate:setup)")
+
+
 def show(root: Path) -> tuple[Survey, str]:
+    _installed(root)
     s = survey(root, read_draft(root))
     _write(root / DRAFT, s.draft.text())  # the same decisions, with the id and layout refreshed
     _write(root / VIEW, view(s))
@@ -536,6 +545,7 @@ def show(root: Path) -> tuple[Survey, str]:
 
 
 def propose(root: Path) -> tuple[Survey, str]:
+    _installed(root)
     if (root / DRAFT).exists():
         raise DraftError(f"{DRAFT} exists: run show to read it, or remove it to map again from scratch")
     _write(root / DRAFT, draft_from_map(root).text())
@@ -579,6 +589,7 @@ def _add_ignore(text: str, globs: tuple[str, ...]) -> str:
 def confirm(root: Path, draft_id: str) -> int:
     """Write the draft's kinds. Prints each step and returns the exit code."""
     root = root.resolve()
+    _installed(root)
     draft = read_draft(root)
     if draft_id != draft.id:
         print(f"confirm: the draft is {draft.id}, not {draft_id}: it changed after the owner saw it. Nothing was written. "
@@ -589,14 +600,6 @@ def confirm(root: Path, draft_id: str) -> int:
         print("confirm: nothing was written. Fix these first:\n" + "\n".join(f"- {p}" for p in s.problems))
         return 1
     manifest = root / MANIFEST
-    if not manifest.is_file():
-        plan = materialize.materialize(root)
-        if plan.conflicts:
-            for c in plan.conflicts:
-                print(f"  conflict {c.path}: {c.note}")
-            print("confirm: Substrate could not be materialized into the host, so nothing else was written.")
-            return 1
-        print(f"  write .substrate/: materialized Substrate's checker and library kinds ({sum(x.action is materialize.Action.WRITE for x in plan.steps)} files)")
     text = manifest.read_text(encoding="utf-8")
     new = _add_ignore(text, draft.ignore)
     if new != text:
@@ -671,7 +674,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 2
             return confirm(root, args.draft)
         s, text = (propose if args.command == "propose" else show)(root)
-    except (DraftError, define.DefineError, materialize.MaterializeError) as e:
+    except (DraftError, define.DefineError) as e:
         print(f"map: {e}. Nothing was written.", file=sys.stderr)
         return 2
     sys.stdout.write(text)

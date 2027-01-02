@@ -273,8 +273,10 @@ def with_core(p: Proposal, files: dict[str, File]) -> Proposal:
                                            'required_keys': sorted(required), 'outliers': outliers})
 
 
-def map_repo(root: str) -> MapResult:
+def map_repo(root: str, skip: Callable[[str], bool] = lambda path: False) -> MapResult:
+    """Group the markdown files under `root` into proposed kinds, but for those `skip` names."""
     texts, ignored, tree = scan(root)
+    texts = {p: t for p, t in texts.items() if not skip(p)}
     schemas = read_schemas(texts)
     for s in schemas:
         ignored[s.source] = 'declared schema'

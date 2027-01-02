@@ -39,7 +39,7 @@ import json
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 
 class Form(enum.Enum):
@@ -262,6 +262,11 @@ def ours(path: Path) -> bool:
     """Whether Substrate wrote the file, and the host has not taken it over."""
     found = peek(path)
     return found is not None and found.factory == "substrate" and found.tier is not Tier.DETACHED
+
+
+def wrote(root: Path, rel: str) -> bool:
+    """Whether Substrate wrote the file at `rel` under the root, on its own or in a skill's folder, which its SKILL.md stamps."""
+    return ours(root / rel) or any(ours(root / folder / "SKILL.md") for folder in PurePosixPath(rel).parents)
 
 
 def digest(files: Mapping[str, bytes]) -> str:

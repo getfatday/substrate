@@ -1,6 +1,18 @@
 # Changelog
 
-What changed for people who use Substrate, newest first. Run `/substrate:upgrade` in a repository that uses Substrate to bring its files up to date.
+What changed for people who use Substrate, newest first. Run `/substrate:setup` in a repository that uses Substrate to bring its files up to date.
+
+## 0.20.0
+
+### New
+
+- **Set Substrate up, update it and repair it with one command.** Run `/substrate:setup` in a repository, or ask for it in your own words. It shows one plan: how many files it would add, change or remove, in which folders, and which files of yours it adds lines to. It writes nothing until you say yes to that plan. An error puts every file back.
+- **Keep your edits without answering twice.** The plan names each Substrate file you edited and shows the difference. A plain yes keeps it. You can also take the new version or keep yours for good, in the same answer.
+- **Get lost files back.** When some of Substrate's files are gone from a repository, the plan names them, and a yes puts them back.
+- **Take only the parts you want.** The first run can leave out the workflow library and the three skills that check files. You can add each later.
+- **No command installs Substrate without asking any more.** `/substrate:define` and `/substrate:map` used to add more than 300 files the first time, with one line about it or none. They now show you the setup plan first. `/substrate:define migrate`, which moves the document plugin's types over, shows its own plan before it changes a file.
+- **See what you could do next.** After a yes, setup lists what it found, such as files with no type. It does each only when you say so.
+- **`/substrate:upgrade` still works.** It is the old name and does the same. A script that ran `skills/upgrade/scripts/run.py`, or `run.py materialize` in `skills/define/scripts/`, now calls `python3 -m scripts.substrate.upgrade` or `python3 -m scripts.substrate.materialize` in the plugin's folder.
 
 ## 0.19.0
 

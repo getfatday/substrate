@@ -96,7 +96,8 @@ import json
 import os
 import re
 import sys
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
@@ -1074,18 +1075,15 @@ def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), 
     return Plan(tuple(sorted(steps, key=lambda s: s.path)), b.left_out, tuple(warnings))
 
 
-def apply(host: Path, steps: tuple[Step, ...]) -> None:
-    """Run the steps in order: write each file through a temporary file renamed into place, and
-    remove each file to delete with any folder that leaves empty.
-
-    All or nothing: when a step fails, every file the run changed gets its bytes and mode back, and
-    each file and folder it added goes, before the error is raised again.
-    """
-    touched = [host / s.path for s in steps if s.action in (Action.WRITE, Action.DELETE)]
+@contextmanager
+def put_back(host: Path, paths: Collection[str]) -> Iterator[None]:
+    """All or nothing for a block that writes `paths`: when it fails, each file among them gets its
+    bytes and mode back, and each file and folder the block added goes, before the error is raised again."""
+    touched = [host / p for p in dict.fromkeys(paths)]
     before = {p: (p.read_bytes(), p.stat().st_mode) if p.is_file() else None for p in touched}
     absent = sorted({d for p in touched for d in p.parents if d.is_relative_to(host) and not d.exists()}, key=lambda d: len(d.parts), reverse=True)
     try:
-        _apply(host, steps)
+        yield
     except BaseException:
         for path, held in before.items():
             if held is None:
@@ -1098,6 +1096,13 @@ def apply(host: Path, steps: tuple[Step, ...]) -> None:
             if folder.is_dir() and not any(folder.iterdir()):
                 folder.rmdir()
         raise
+
+
+def apply(host: Path, steps: tuple[Step, ...]) -> None:
+    """Run the steps in order, all or nothing: write each file through a temporary file renamed into
+    place, and remove each file to delete with any folder that leaves empty."""
+    with put_back(host, [s.path for s in steps if s.action in (Action.WRITE, Action.DELETE)]):
+        _apply(host, steps)
 
 
 def _apply(host: Path, steps: tuple[Step, ...]) -> None:

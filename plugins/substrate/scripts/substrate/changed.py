@@ -154,7 +154,7 @@ def made(now: State, c: Change) -> Iterator[tuple[str, str]]:
         page = now.root / kindskill.path(name)
         text = kindskill.skills(now.root, now.report.manifest, now.report.kinds, index.path(now.report.manifest)).get(name)
         if text and page.is_file() and provenance.ours(page) and provenance.split(page.read_text(encoding="utf-8"), page)[0].strip() != text.strip():
-            yield bind.display(page, now.root), "run the plugin's `upgrade` skill, which writes it again"
+            yield bind.display(page, now.root), "run the plugin's `setup` skill, which writes it again"
 
 
 def follows(now: State, found: Iterable[Seen]) -> Iterator[Next]:

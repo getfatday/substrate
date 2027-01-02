@@ -1214,7 +1214,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     manifest = args.manifest or args.root / ".substrate" / "manifest.md"
     if not manifest.is_file():
-        print(f"define: no manifest at {manifest}; materialize Substrate into the host first. Nothing was written.", file=sys.stderr)
+        print(f"define: no manifest at {manifest}, so Substrate is not set up here. Set it up first, with the setup skill (/substrate:setup). Nothing was written.", file=sys.stderr)
         return 2
     root = args.root.resolve()
     try:

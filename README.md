@@ -17,12 +17,12 @@ On claude.ai, open **Customize**, then **Plugins**. Add `getfatday/substrate` as
 
 | Command | What it does |
 |---|---|
+| `/substrate:setup` | Sets Substrate up in your repository, and brings its files up to date after each update. It shows one plan, writes nothing until you say yes, and keeps the copies you edited. Its old name, `/substrate:upgrade`, still works. |
 | `/substrate:map` | Describes the work in a repository, a folder or a prompt: who does what, who hands work to whom, and which document types are missing. Or proposes kinds for your files, and writes them after you agree. With `kinds`, lists the kinds your repository has. |
 | `/substrate:define` | Interviews you about a new kind of file, then writes its rules and a skill for it. |
 | `/substrate:bring-in` | Turns files you already have, such as old notes, into files of a kind. It keeps every line of them. |
 | `/substrate:workflow` | Picks the workflow that fits a task, then follows its steps. |
 | `/substrate:events` | Lists the changes to your typed files, read from git history. Or sends an event to the kinds that subscribe to it. |
-| `/substrate:upgrade` | Updates the files Substrate wrote to the plugin's version. It keeps the copies you edited. |
 
 The first question needs no setup. In any repository, even one that has never used Substrate, ask in your own words:
 
@@ -32,7 +32,7 @@ The answer comes with one new file, `work-model.md`, where each row quotes the f
 
 ## Use it in Codex
 
-The workflow library also runs in Codex. In a repository Substrate has set up, add the line `targets: [adapters/codex.md]` to `.substrate/manifest.md`, between the two `---` lines at its top, run `/substrate:upgrade`, and start a task in Codex with `$workflow`. It was tried on Codex CLI 0.180.0, but no OpenAI model has run it yet.
+The workflow library also runs in Codex. In a repository Substrate has set up, add the line `targets: [adapters/codex.md]` to `.substrate/manifest.md`, between the two `---` lines at its top, run `/substrate:setup`, and start a task in Codex with `$workflow`. It was tried on Codex CLI 0.180.0, but no OpenAI model has run it yet.
 
 ## Check a repository
 
@@ -52,7 +52,7 @@ Run `python3 .substrate/substrate changed` to see what you changed since the las
 
 ## See what changed
 
-Each version has [release notes](https://github.com/getfatday/substrate/releases) that say what is new, what is fixed and what stopped working. After an update, run `/substrate:upgrade` in each repository that uses Substrate.
+Each version has [release notes](https://github.com/getfatday/substrate/releases) that say what is new, what is fixed and what stopped working. After an update, run `/substrate:setup` in each repository that uses Substrate.
 
 ## Report a problem
 

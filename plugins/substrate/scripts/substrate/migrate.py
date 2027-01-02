@@ -1,9 +1,13 @@
-"""`python3 -m scripts.substrate.migrate [--root HOST] [--manifest M]`
+"""`python3 -m scripts.substrate.migrate [--root HOST] [--yes PLAN]`
 
 Move a document-plugin host onto Substrate: define one kind for each type the plugin keeps at
 `.config/documents/types/<name>.md`, by the table in the define skill's
 `references/from-the-document-plugin.md`, and write the report `.substrate/migration.md`.
-Substrate must be materialized into the host first.
+Setup must have set Substrate up in the host first.
+
+The command runs the whole migration in a copy of the host, prints what that changed as a plan, and
+writes nothing to the host. `--yes` with the plan's id makes the same changes there, all of them or
+none. Any other id writes nothing and prints the plan as it is now.
 
 - A type whose name Substrate reserves (`define.reserved`: a kind Substrate ships, a built-in
   command, or one of Substrate's skills) becomes `local-<name>`, and the `type:` line of each of
@@ -17,14 +21,16 @@ Substrate must be materialized into the host first.
   still defined. A type define refuses is reported and stops no other.
 
 The plugin's own files stay where they are. A second run writes nothing: the report records the
-host as it stands, not what one run changed. Exit 0 when every type became a kind, 1 when some
-did not (the report says why), 2 when the host cannot be used.
+host as it stands, not what one run changed. Exit 0 for a plan and when every type is a kind, 1 when
+some stayed behind (the report says why) or the yes was for another plan, 2 when the host cannot be
+used or an error put every file back.
 """
 from __future__ import annotations
 
 import argparse
 import dataclasses
 import datetime
+import hashlib
 import os
 import re
 import shutil
@@ -33,8 +39,9 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import bind, define, parse, sidecar
+from . import bind, define, materialize, parse, sidecar
 from .children import child_glob
+from .materialize import Action, Step
 from .model import BUILTIN, RESERVED, Child
 
 TYPES = sidecar.TYPES
@@ -638,22 +645,97 @@ def migrate(root: Path, manifest_path: Path | None = None, now: str | None = Non
     return out
 
 
+def rehearse(root: Path, now: str) -> tuple[Outcome, tuple[Step, ...]]:
+    """Migrate a copy of the host, and return the outcome with the writes and deletes that would make
+    the host the same. The copy links to each file but the markdown, which a migration writes in place."""
+    def copy(src: str, dst: str) -> None:
+        if src.endswith(".md"):
+            shutil.copy(src, dst)
+        else:
+            os.symlink(src, dst)
+
+    root = root.resolve()
+    with tempfile.TemporaryDirectory(prefix="migrate-") as tmp:
+        there = Path(tmp).resolve() / root.name
+        shutil.copytree(root, there, symlinks=True, ignore=lambda folder, names: [".git"] if Path(folder) == root else [], copy_function=copy)
+        out = migrate(there, now=now)
+        steps = []
+        for folder, _, files in os.walk(there):
+            for f in files:
+                path = Path(folder) / f
+                rel = path.relative_to(there)
+                if path.is_symlink():  # a link this made, or the host's own
+                    continue
+                data = path.read_bytes()
+                if not (root / rel).is_file() or (root / rel).read_bytes() != data:
+                    steps.append(Step(rel.as_posix(), Action.WRITE, data, os.access(path, os.X_OK)))
+        for folder, dirs, files in os.walk(root):
+            dirs[:] = [d for d in dirs if Path(folder, d) != root / ".git"]
+            gone = [(Path(folder) / f).relative_to(root) for f in files]
+            steps += [Step(rel.as_posix(), Action.DELETE) for rel in gone if not os.path.lexists(there / rel)]
+    return out, tuple(sorted(steps, key=lambda s: s.path))
+
+
+def _counted(n: int, what: str) -> str:
+    return f"{n} {what}{'' if n == 1 else 's'}"
+
+
+def summary(out: Outcome) -> str:
+    return f"{_counted(len(out.kinds), 'kind')}, {len(out.renames)} renamed, {len(out.refused)} not migrated, {_counted(len(out.unread), 'line')} not read"
+
+
+def render_plan(root: Path, out: Outcome, steps: tuple[Step, ...], plan: str) -> str:
+    """What a yes would do, as a person reads it."""
+    behind = ["", "These stay behind, each until its reason is gone:", "", *(f"- `{t}`: {why}" for t, why in out.refused)] if out.refused else []
+    if not steps:
+        return "\n".join([f"Nothing to do. Every type of the document plugin that can be a kind is one: {summary(out)}. See {REPORT}.", *behind]) + "\n"
+    added, changed = ([s.path for s in steps if s.action is Action.WRITE and (root / s.path).is_file() is there] for there in (False, True))
+    removed = [s.path for s in steps if s.action is Action.DELETE]
+    renamed = {t: k for t, k, _ in out.renames}
+    retyped = [line.split(": ", 1)[0].removeprefix("  retype ") for line in out.log if line.startswith("  retype ")]
+    replaced = [line.split(": ", 1)[0].removeprefix("  remove ").rstrip("/") for line in out.log if line.startswith("  remove ")]
+    lines = [f"# Migration plan {plan}", "", f"A yes would turn {_counted(len(out.kinds), 'type')} of the document plugin into types of Substrate. It changes {_counted(len(steps), 'file')}: {len(added)} added, {len(changed)} changed, {len(removed)} removed.", "",
+             "| The plugin's type | Becomes |", "|---|---|", *(f"| `{Path(src).stem}` | `{kind}` |" for kind, src in sorted(out.kinds, key=lambda k: k[1]))]
+    if renamed:
+        lines += ["", f"{', '.join(f'`{t}`' for t in renamed)} {'takes' if len(renamed) == 1 else 'take'} a new name, since a command has the old one. So the `type:` line changes in {_counted(len(retyped), 'file')} of yours:", "", *(f"- `{f}`" for f in retyped)]
+    if replaced:
+        lines += ["", "These skills, which the document plugin wrote, give way to Substrate's:", "", *(f"- `{f}`" for f in replaced)]
+    lines += behind
+    if out.unread:
+        lines += ["", f"{_counted(len(out.unread), 'line')} of the old definitions cannot carry over. `{REPORT}` will name each."]
+    lines += ["", "The plugin's own files stay where they are, and so does every other file of yours.", "", f"Nothing is written yet. On a yes, run this again with `--yes {plan}`."]
+    return "\n".join(lines) + "\n"
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="migrate", description=__doc__.split("\n\n")[1])
     ap.add_argument("--root", type=Path, default=Path.cwd(), help="the host (default: the current folder)")
-    ap.add_argument("--manifest", type=Path, help="the manifest (default: ROOT/.substrate/manifest.md)")
+    ap.add_argument("--yes", metavar="PLAN", help="write the plan with this id, which a person saw and agreed to")
     args = ap.parse_args(argv)
-    if not ((args.manifest or args.root / ".substrate" / "manifest.md")).is_file():
-        print("migrate: no manifest; materialize Substrate into the host first. Nothing was written.", file=sys.stderr)
+    root = args.root.resolve()
+    if not (root / materialize.MANIFEST).is_file():
+        print("migrate: Substrate is not set up here. Set it up first, with the setup skill (/substrate:setup). Nothing was written.", file=sys.stderr)
         return 2
     try:
-        out = migrate(args.root, args.manifest)
+        out, steps = rehearse(root, "1970-01-01T00:00:00Z")
+        plan = hashlib.sha256(repr([(s.path, s.action.value, s.data) for s in steps]).encode()).hexdigest()[:8]
+        if args.yes != plan or not steps:
+            if args.yes and steps:
+                print(f"The repository or the plugin has changed since plan {args.yes} was shown, so nothing was written. Here is the plan as it is now.\n")
+            print(render_plan(root, out, steps, plan), end="")
+            return 1 if (args.yes if steps else out.refused) else 0
+        out, steps = rehearse(root, materialize.utc_now())
     except define.DefineError as e:
         print(f"migrate: {e}. Nothing was written.", file=sys.stderr)
         return 2
+    try:
+        materialize.apply(root, steps)
+    except OSError as e:
+        print(f"migrate: {e}\nEvery file and folder is back: they are as they were.", file=sys.stderr)
+        return 2
     for line in out.log:
         print(line)
-    print(f"migrate: {len(out.kinds)} kind{'s' if len(out.kinds) != 1 else ''}, {len(out.renames)} renamed, {len(out.refused)} not migrated, {len(out.unread)} line{'s' if len(out.unread) != 1 else ''} not read; see {REPORT}." + ("" if out.log else " Nothing changed."))
+    print(f"migrate: {summary(out)}; see {REPORT}.")
     return 1 if out.refused else 0
 
 
