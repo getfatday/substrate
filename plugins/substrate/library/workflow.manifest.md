@@ -51,3 +51,9 @@ The library's skills open from the router or by their command. This is the one t
 | skill | why |
 |---|---|
 | setup-models | It writes a rule file for the harness, which is no file of a type. |
+
+## One-off skills
+
+| skill | why |
+|---|---|
+| setup-models | It sets up the models for a person's whole machine, so no file in a repository can be of its type. |

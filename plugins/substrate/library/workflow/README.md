@@ -48,7 +48,7 @@ pick `/workflow` from the `/` menu before you type your task, so cursor attaches
 
 ### just use [`/workflow`](./skills/workflow/SKILL.md)
 
-this skill is the main shortcut. i use it whenever i need the agent to do rigorous engineering work. it comes with twenty-three playbooks:
+this skill is the main shortcut. i use it whenever i need the agent to do rigorous engineering work. it comes with a playbook for each kind of work:
 
 ```
 /workflow this pr has a subtle bug where the scroll drifts every 750ms even when idle. repro
@@ -61,7 +61,7 @@ morning.
 ```
 
 <details>
-<summary>the twenty-three playbooks</summary>
+<summary>the playbooks</summary>
 
 | playbook | for |
 |---|---|
@@ -86,6 +86,7 @@ morning.
 | [session pickup](./skills/workflow/playbooks/session-pickup.md) | resume or take over a prior agent's in-flight work. |
 | [pause safely](./skills/workflow/playbooks/pause-safely.md) | suspend in-flight work cleanly so it can be resumed later. |
 | [multi-phase plan](./skills/workflow/playbooks/multi-phase-plan.md) | work that spans phases or stacked PRs. |
+| [migrating a repository with its own types](./skills/workflow/playbooks/migrating-a-repository-with-its-own-types.md) | bring substrate into a repo that already defines its own kinds of file. |
 | [worktree cleanup](./skills/workflow/playbooks/worktree-cleanup.md) | reclaim disk by pruning merged or abandoned worktrees and stale ios simulators, safety-gated. |
 | [opening a pr](./skills/workflow/playbooks/opening-a-pr.md) | open a ready pr from small ordered commits with a conventional commits title and a briefing-style body. invoked at the end of every other playbook. |
 
@@ -223,10 +224,10 @@ the library also ships [Comment Sicko](./agents/comment-sicko.md), a read-only c
 
 ## principles
 
-twenty-four short skills, one principle each. `workflow` indexes them inline and reads that index at task start. the standalone files are there so other skills can reference a principle by name, and so the index can point at the full rule for each.
+short skills, one principle each. `workflow` indexes them inline and reads that index at task start. the standalone files are there so other skills can reference a principle by name, and so the index can point at the full rule for each.
 
 <details>
-<summary>all twenty-four principles</summary>
+<summary>all the principles</summary>
 
 | principle | group | rule |
 |---|---|---|
@@ -246,6 +247,7 @@ twenty-four short skills, one principle each. `workflow` indexes them inline and
 | [make-operations-idempotent](./skills/principle-make-operations-idempotent/SKILL.md) | architecture | Converge to the same end state regardless of partial prior runs. |
 | [migrate-callers-then-delete-legacy-apis](./skills/principle-migrate-callers-then-delete-legacy-apis/SKILL.md) | architecture | Migrate callers and delete the old API in the same wave instead of preserving compatibility layers. |
 | [separate-before-serializing-shared-state](./skills/principle-separate-before-serializing-shared-state/SKILL.md) | architecture | Eliminate the sharing first; serialize structurally only when one shared writer is a real invariant. |
+| [extend-dont-replace](./skills/principle-extend-dont-replace/SKILL.md) | architecture | Keep every guarantee and behavior of the base, and declare each change you make on purpose. |
 | [prove-it-works](./skills/principle-prove-it-works/SKILL.md) | verification | Apply after completing a task, before declaring done. Verify against the real artifact (run the feature, read the actual value, inspect the diff), not a proxy, self-report, or 'it compiles.'. |
 | [fix-root-causes](./skills/principle-fix-root-causes/SKILL.md) | verification | Trace each symptom back to the first place the system went wrong and fix it there. A guard is a fix only when the state it handles is legitimate. |
 | [sequence-verifiable-units](./skills/principle-sequence-verifiable-units/SKILL.md) | verification | Apply to multi-step work (sweeps, migrations, runs of similar edits) and to how you stack commits and PRs. Break work into small units that each end in a verifiable state, check each before the next, and order delivery so the sequence proves itself to a reviewer. |

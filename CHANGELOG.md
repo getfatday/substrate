@@ -2,6 +2,14 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:upgrade` in a repository that uses Substrate to bring its files up to date.
 
+## 0.18.0
+
+### New
+
+- A commit now says what it sets off: the hook a move runs, a file written from the one you changed, a skill made from a type you edited by hand. It speaks only of the files in that commit, and it refuses nothing new.
+- A plan that is done names the parts of its goal that have no proof yet.
+- The index no longer points at a skill that the repository does not have.
+
 ## 0.17.0
 
 ### New

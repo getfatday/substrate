@@ -1,6 +1,6 @@
 # Steer with principle names
 
-The workflow library ships 24 principles as individual skills. `/workflow` reads their index at the start of every multi-step task, applies the ones the task triggers, and names each applied principle in its reply along with the decision it changed.
+The workflow library ships its principles as individual skills. `/workflow` reads their index at the start of every multi-step task, applies the ones the task triggers, and names each applied principle in its reply along with the decision it changed.
 
 You don't invoke principles. You use their names to steer. Each name points at a complete rule the agent has already read, so one phrase redirects the work more precisely than a paragraph of instructions.
 
@@ -26,7 +26,7 @@ separate before serializing shared state. give each attempt its own worktree, no
 
 Each phrase lands because the rule behind it is specific. The agent still has to say, in its reply, which decision the rule changed. A principle citation with no decision behind it means the agent named the rule without applying it.
 
-## The 24, briefly
+## The principles, briefly
 
 The core principles decide how much to build and when to rethink the design:
 
@@ -49,6 +49,7 @@ The architecture principles decide where state, validation, and compatibility li
 - [Make Operations Idempotent](../../skills/principle-make-operations-idempotent/SKILL.md) converges retries on the same end state.
 - [Migrate Callers Then Delete Legacy APIs](../../skills/principle-migrate-callers-then-delete-legacy-apis/SKILL.md) migrates and deletes in one wave.
 - [Separate Before Serializing Shared State](../../skills/principle-separate-before-serializing-shared-state/SKILL.md) removes the sharing before adding coordination.
+- [Extend, Don't Replace](../../skills/principle-extend-dont-replace/SKILL.md) keeps every guarantee of what you extend, and declares each change you make on purpose.
 
 The verification principles define what counts as proof:
 

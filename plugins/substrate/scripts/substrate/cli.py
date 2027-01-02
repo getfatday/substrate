@@ -348,13 +348,14 @@ def tally(failing: set[str], changed: set[str]) -> str:
 
 
 def _linked(root: Path, manifest: Path, report: Report, args: argparse.Namespace) -> Report:
-    """The report with each link the change at hand left leading nowhere, in whatever form a text names a thing. A gap
-    that was there before is left out, so it never stops another change."""
+    """The report with what the change at hand sets off: each link it left leading nowhere, in whatever form a text names
+    a thing, and a note with each next step. A gap that was there before is left out, so it never stops another change."""
     if report.manifest is None or args.paths:
         return report
     known = {(v.file, v.rule_id) for v in report.violations}
-    new = [v for v in changed.refused(root.resolve(), manifest.resolve(), report, args.base or "HEAD") if (v.file, v.rule_id) not in known]
-    return replace(report, violations=tuple(sorted({*report.violations, *new})))
+    lost, next_ = changed.at_hand(root.resolve(), manifest.resolve(), report, args.base or "HEAD")
+    new = [v for v in lost if (v.file, v.rule_id) not in known]
+    return replace(report, violations=tuple(sorted({*report.violations, *new})), notes=(*report.notes, *next_))
 
 
 def staged(args: argparse.Namespace, manifest: Path) -> Report | None:
@@ -374,7 +375,7 @@ def write_index(root: Path, manifest_path: Path) -> int:
             print(line, file=sys.stderr)
         return 2
     file = index.path(report.manifest)
-    file.write_text(index.render(report.kinds, report.instances), encoding="utf-8")
+    file.write_text(index.render(root.resolve(), report.manifest, report.kinds, report.instances), encoding="utf-8")
     entries = sum(index.indexed(i, report.kinds) for i in report.instances)
     budget = report.manifest.budget
     limit = "" if budget is None else f" of a {budget} budget"

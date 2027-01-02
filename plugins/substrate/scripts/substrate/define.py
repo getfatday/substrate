@@ -1120,7 +1120,7 @@ def reindex(root: Path, manifest_path: Path) -> tuple[Step, Report]:
     root = root.resolve()
     report = check(root, manifest_path)
     file = index.path(report.manifest)
-    text = index.render(report.kinds, report.instances)
+    text = index.render(root, report.manifest, report.kinds, report.instances)
     same = file.is_file() and file.read_text(encoding="utf-8") == text
     if not same:
         _write(file, text.encode())

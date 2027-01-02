@@ -1135,7 +1135,7 @@ def write_index(host: Path) -> Step | None:
     report = cli.check(host, host / MANIFEST)
     if report.manifest is None:
         return None
-    file, data = index.path(report.manifest), index.render(report.kinds, report.instances).encode()
+    file, data = index.path(report.manifest), index.render(host.resolve(), report.manifest, report.kinds, report.instances).encode()
     step = Step(file.relative_to(host).as_posix(), Action.SAME if file.is_file() and file.read_bytes() == data else Action.WRITE, data)
     apply(host, (step,))
     return step

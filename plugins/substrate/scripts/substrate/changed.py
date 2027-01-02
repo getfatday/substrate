@@ -6,8 +6,9 @@
 
 A commit, a branch, a staged change and an unsaved edit are one question here: what was there, and what is there now.
 For each thing that differs it prints the move, such as `draft -> approved`, then what follows from what its type and its
-links already say: a hook on that move, a subscription to it, a file written from it, a text whose test no longer counts,
-a link that now leads nowhere. It looks at nothing else, so an old gap never shows up under a new change.
+links already say: a hook on that move, a subscription to it, a file written or generated from it, a part of a goal that wants its
+proof, a text whose test no longer counts, a link that now leads nowhere. `check --staged` and `check --base` print the
+same lines as notes. It looks at nothing else, so an old gap never shows up under a new change.
 
 It reads and prints. It runs nothing, and it exits 0 whatever it finds, except that a broken link exits 1.
 """
@@ -20,8 +21,8 @@ from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
 
-from . import behind, bind, dispatch, githooks, graph, history, parse, parts, validate
-from .model import BUILTIN, HookKind, Kind, Manifest, Violation
+from . import behind, bind, dispatch, githooks, graph, history, index, kindskill, parse, parts, provenance, validate
+from .model import BUILTIN, TEXT_KINDS, HookKind, Kind, Manifest, Note, Violation
 
 
 @dataclass(frozen=True)
@@ -132,13 +133,28 @@ def broken(now: State, found: Iterable[Seen]) -> Iterator[Next]:
             yield Next(link.source, f"it names `{link.target}`, which is not there", "fix the name, or add what it names", True)
 
 
-def refused(root: Path, manifest: Path, report: object, rev: str) -> list[Violation]:
-    """The links that `check` refuses in the change since `rev`, and none when git holds no such commit."""
+def at_hand(root: Path, manifest: Path, report: object, rev: str) -> tuple[list[Violation], list[Note]]:
+    """For `check`: the links it refuses in the change since `rev`, and the next step for each thing that changed.
+    Both are empty when git holds no such commit."""
     now = State(root, manifest, report, graph.of(root, report))
     try:
-        return [Violation(n.path, "link-unresolved", n.why, n.do) for n in broken(now, changes(now, rev)) if n.broken]
+        found = list(dict.fromkeys(follows(now, changes(now, rev))))
     except history.NoBase:
-        return []
+        return [], []
+    return ([Violation(n.path, "link-unresolved", n.why, n.do) for n in found if n.broken],
+            [Note(n.path, f"{n.why}. Next: {n.do}") for n in found if not n.broken])
+
+
+def made(now: State, c: Change) -> Iterator[tuple[str, str]]:
+    """Each generated file that a change to a type, an adapter or a text has left old, with how to write it again."""
+    if c.type in ("kind", "adapter") or c.type in TEXT_KINDS:
+        yield from ((v.file, v.fix_hint) for v in now.report.violations if v.rule_id.endswith("-stale"))
+    name = next((n for n, file in now.report.manifest.kinds.items() if file == now.root / c.path), None)
+    if name in now.report.kinds:
+        page = now.root / kindskill.path(name)
+        text = kindskill.skills(now.root, now.report.manifest, now.report.kinds, index.path(now.report.manifest)).get(name)
+        if text and page.is_file() and provenance.ours(page) and provenance.split(page.read_text(encoding="utf-8"), page)[0].strip() != text.strip():
+            yield bind.display(page, now.root), "run the plugin's `upgrade` skill, which writes it again"
 
 
 def follows(now: State, found: Iterable[Seen]) -> Iterator[Next]:
@@ -150,7 +166,7 @@ def follows(now: State, found: Iterable[Seen]) -> Iterator[Next]:
     for path, _, source in behind.dependencies(now.report.instances, ctx):
         if source:
             sources.setdefault(source, []).append(path)
-    touched = {s.change.path for s in found}
+    touched, here = {s.change.path for s in found}, {i.path: i for i in now.report.instances}
     map_ = parts.parts(now.root, now.report.manifest, kinds, now.report.instances)
     held, book = parts.texts(now.root, map_), parts.Book.beside(now.manifest)
     for c, before, after in ((s.change, s.before, s.after) for s in found):
@@ -159,6 +175,11 @@ def follows(now: State, found: Iterable[Seen]) -> Iterator[Next]:
             for h in kind.hooks_on(before, after):
                 if h.hook is not HookKind.GUARD:
                     yield Next(c.path, f"`{c.type}` has a hook on {c.move}", (f"run `{h.skill}`" if h.skill else "") + (": " if h.skill and h.does else "") + h.does)
+        if kind and kind.lifecycle and before != after and after and not kind.lifecycle.next(after):
+            goal, left = validate.unproven(here[c.path], ctx)
+            named = [f"#{n}" for n, said in left.items() if said]
+            if named:
+                yield Next(c.path, f"`{goal}` has no proof yet for {', '.join(named)}", "link where each landed in its `Proof`")
         event = {"new": "document-created", "gone": "", "moved": ""}.get(c.move, "document-updated" if before == after else "lifecycle-changed")
         payload = {"path": c.path, "type": c.type, "from-status": before, "to-status": after}
         for name, k in kinds.items():
@@ -169,6 +190,9 @@ def follows(now: State, found: Iterable[Seen]) -> Iterator[Next]:
             yield Next(c.path, f"`{path}` is written from it", "read that file again, and update it or set its `checked-at`")
         if c.path in held and parts.behind(held[c.path], book):
             yield Next(c.path, "its last test was of other words", f"try it again, then `parts --tested WHERE {c.path}`")
+        for path, do in made(now, c):
+            if path not in touched:
+                yield Next(c.path, f"`{path}` is made from it", do)
         late = [t for p in map_ if c.path in p.steps for t in p.texts if t not in touched and parts.behind(held[t], book)]
         if late:
             yield Next(c.path, f"{len(late)} texts were tested under its old rules", "`parts` lists them")

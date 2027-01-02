@@ -73,7 +73,16 @@ def indexed(inst: Instance, kinds: dict[str, Kind]) -> bool:
     return kind is not None and any(kind.is_a(name) for name in INDEXED)
 
 
-def render(kinds: dict[str, Kind], instances: Iterable[Instance]) -> str:
+def instructions(root: Path, manifest: Manifest, kind: Kind) -> str:
+    """The file that says how to work on a file of the kind: its skill, or its create step where the repository holds no such skill."""
+    skill = kindskill.path(kind.name)
+    if not kind.triggers or (root / skill).is_file():
+        return skill if kind.triggers else ""
+    folder = kindskill.sources(root, manifest, kind).get("create.md")
+    return f"{folder}/create.md" if folder else ""
+
+
+def render(root: Path, manifest: Manifest, kinds: dict[str, Kind], instances: Iterable[Instance]) -> str:
     """The index text. It depends only on the kinds and instances, never on time or machine."""
     every = sorted([KIND, *kinds.values()], key=lambda k: k.name)
     entries = sorted((i for i in instances if indexed(i, kinds)), key=lambda i: (i.kind, i.id, i.path))
@@ -86,7 +95,7 @@ def render(kinds: dict[str, Kind], instances: Iterable[Instance]) -> str:
         "",
         "| name | extends | description | skill |",
         "|---|---|---|---|",
-        *(_row(k.name, k.extends or "", k.description, kindskill.path(k.name) if k.triggers else "") for k in every),
+        *(_row(k.name, k.extends or "", k.description, instructions(root, manifest, k)) for k in every),
         "",
         "## Entries",
         "",
@@ -121,7 +130,7 @@ def violations(root: Path, manifest: Manifest, kinds: dict[str, Kind], instances
     """`index-stale` when the committed index differs from `render`, and `budget-exceeded`."""
     out = []
     file = path(manifest)
-    if file.is_file() and file.read_text(encoding="utf-8") != render(kinds, instances):
+    if file.is_file() and file.read_text(encoding="utf-8") != render(root, manifest, kinds, instances):
         out.append(Violation(display(file, root), "index-stale", "the index is not what the kinds and their instances generate", "regenerate it with `substrate index`"))
     spent = cost(kinds, instances)
     if manifest.budget is not None and spent > manifest.budget:

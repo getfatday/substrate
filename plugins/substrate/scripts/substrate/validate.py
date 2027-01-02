@@ -357,16 +357,25 @@ def goal_delivered(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violati
                 yield bad(f"part {n}, \"{r.get('part')}\", has no proof that it reached {r.get('lands at') or 'anywhere'}", "link it where it landed in `Proof`, or set the goal back to `open`")
 
 
+def unproven(inst: Instance, ctx: Context) -> tuple[str, dict[str, bool]]:
+    """The goal a file serves, and each part of it with no proof yet, with whether the file names it."""
+    link = inst.fields.get("goal")
+    served = ctx.resolve("goal", link, inst.path) if isinstance(link, str) else None
+    if served is None:
+        return "", {}
+    said = set(re.findall(r"#(\d+)\b", inst.prose))
+    return served.path, {n: n in said for n, r in _parts(served.prose).items() if not PROVEN.search(r.get("proof", "")) and not DROPPED.search(r.get("proof", ""))}
+
+
 def goal_covered(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
     """A draft plan names each part of its goal that is still open, so that none is left out unsaid."""
-    link, life = inst.fields.get("goal"), kind.lifecycle
-    served = ctx.resolve("goal", link, inst.path) if isinstance(link, str) else None
-    if served is None or life is None or inst.fields.get(life.field) not in life.starts:
+    life = kind.lifecycle
+    if life is None or inst.fields.get(life.field) not in life.starts:
         return
-    said = set(re.findall(r"#(\d+)\b", inst.prose))
-    silent = [n for n, r in _parts(served.prose).items() if n not in said and not PROVEN.search(r.get("proof", "")) and not DROPPED.search(r.get("proof", ""))]
+    goal, parts = unproven(inst, ctx)
+    silent = [n for n, said in parts.items() if not said]
     if silent:
-        yield Violation(inst.path, "goal-covered", f"the plan says nothing of {', '.join('#' + n for n in silent)} of {served.path}", "name each by its number: the PR that moves it, or what must be known before a PR can")
+        yield Violation(inst.path, "goal-covered", f"the plan says nothing of {', '.join('#' + n for n in silent)} of {goal}", "name each by its number: the PR that moves it, or what must be known before a PR can")
 
 
 # What each table of a work model needs, and a row's evidence: a path, then a quote from that file.
