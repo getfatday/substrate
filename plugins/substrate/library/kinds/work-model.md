@@ -1,6 +1,7 @@
 ---
 name: work-model
 description: "The work that happens in a repository, a folder or a prompt: who acts, what they read and change, what each step starts, and what holds the rules. Every row quotes its source."
+why: "It shows who hands work to whom and which types are missing, with a quote behind each line."
 rules: [field-required, field-type, field-unknown, section-required, work-traced]
 ---
 

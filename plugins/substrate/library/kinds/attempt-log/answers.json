@@ -1,6 +1,7 @@
 {
   "name": "attempt-log",
   "description": "A hillclimb's attempts, one row each: the hypothesis, the change, the metric before and after, the tests and the verdict.",
+  "why": "An attempt has a number before it and after it, which a log of decisions has no place for.",
   "purpose": "Hillclimb step 3 keeps the log, one row per attempt, and reads it before each one. Its columns are hillclimb's own, with no `ts`, so it is a kind of its own beside `decision-log` (D87). It is gitignored, and `check` reads the working tree, so the log is checked though git never holds it.",
   "format": "tsv",
   "writer": "skills/workflow/playbooks/hillclimb.md",

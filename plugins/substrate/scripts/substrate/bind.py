@@ -379,6 +379,7 @@ def _kind_from(name: str, inst: Instance, kinds: set[str], logic: Logic = Logic(
     return Kind(
         name=name,
         description=f["description"],
+        why=f.get("why", ""),
         display=f.get("display", ""),
         fields=fields,
         sections=sections,

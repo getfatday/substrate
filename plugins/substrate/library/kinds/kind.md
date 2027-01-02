@@ -1,6 +1,7 @@
 ---
 name: kind
 description: "A kind definition: identity in flat frontmatter, schema in body tables."
+why: "A file can be checked only against something that says what its sort of file must hold."
 rules: [field-required, field-type, field-unknown, link-unresolved]
 ---
 
@@ -38,6 +39,8 @@ A kind may have a logic file, `<name>/logic.md` beside its definition, which its
 
 `format` says what the kind's files are written in. `markdown`, the default, reads `.md` files. `tsv` reads `.tsv` files, such as a log a helper appends to: each `## Fields` row is a column, in order, and the file's first row must name them exactly. Each later row is one record, and a row with another cell count fails `table-invalid`. TSV has no quoting, so a tab inside a cell splits it. A later row that repeats the header is skipped, since a log helper can write it again. A tsv kind's fields leave `source` empty or write `column`, each holds a string, enum, date, number or bool, and a `pattern`, when given, is a regex each cell must match whole, such as an ISO 8601 time. `field-required` fails an empty cell in a required column and `field-type` a cell of the wrong type or pattern. A tsv kind has no sections, children or lifecycle. A collection binds only files its kind can read, and one whose glob matches only files of the other format gets a note that says so.
 
+A kind may say why it exists with `why`, one sentence, such as what went wrong without it. `parts --words`, which calls a kind a type, prints it beside the description, and prints that it is not written down for a kind that has none.
+
 A kind may say how a title names it with `display`, such as `Meeting Note`. Without it, a title reads the name in words, `Meeting note`.
 
 Three rules hold a file to its `## Sections` table as a whole. `section-order` fails a file whose listed sections come out of the table's order, and skips a heading the table does not list. `sections-closed` fails each H2 the table does not list, so a file holds no section the kind does not name. It matches a heading exactly, as `section-required` does, so `Blast Radius` is not the section `Blast radius`, and the hint names the listed spelling. `lines-max` fails a file whose body runs past the kind's `lines-max`, a whole number of lines. It counts from the body's first non-blank line to its last, fenced code included, and leaves out the frontmatter and the stamp. A kind that lists `lines-max` sets the number, and one that sets the number lists the rule, or it fails to load.
@@ -48,6 +51,7 @@ Three rules hold a file to its `## Sections` table as a whole. `section-order` f
 |---|---|---|---|---|---|---|---|
 | name | string | yes | frontmatter | | | | |
 | description | string | yes | frontmatter | | | | |
+| why | string | no | frontmatter | | | | |
 | display | string | no | frontmatter | | | | |
 | extends | link | no | frontmatter | | kind | | |
 | role | enum | no | frontmatter | | | entry, procedure, overlay | |

@@ -1,6 +1,7 @@
 ---
 name: overlay
 description: A playbook that changes another. What it lacks it reads from the playbook it extends.
+why: "A playbook that only changes another leaves out lines that every playbook must have, and means to."
 extends: playbook
 role: overlay
 rules: [link-unresolved]

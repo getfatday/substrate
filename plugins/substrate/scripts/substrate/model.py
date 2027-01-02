@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import enum
 import re
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -411,6 +412,7 @@ class Kind:
     display: str = ""  # how a title names the kind, such as "Meeting Note"; empty: from its name
     format: Format = Format.MARKDOWN
     lines_max: int | None = None  # the most body lines an instance may run, for the lines-max rule
+    why: str = ""  # why the kind exists, in a sentence, for the dictionary (dictionary.py)
 
     def __post_init__(self) -> None:
         self._check_format()
@@ -646,6 +648,15 @@ class Violation:
     fix_hint: str
 
 
+@dataclass(frozen=True)
+class Rule:
+    """A rule `check` can report: what it holds and why it is there, a sentence each, beside its code."""
+
+    holds: str
+    why: str
+    check: Callable[..., Iterable[Violation]] | None = None  # None: its module reports it, whatever a type lists
+
+
 @dataclass(frozen=True, order=True)
 class Note:
     """A correct state worth saying, such as a new kind's collection waiting for its first file. It does not fail the check."""
@@ -660,6 +671,7 @@ KIND = Kind(
     fields=(
         Field("name", FieldType.STRING, required=True),
         Field("description", FieldType.STRING, required=True),
+        Field("why", FieldType.STRING),
         Field("display", FieldType.STRING),
         Field("extends", FieldType.LINK, target="kind"),
         Field("role", FieldType.ENUM, values=tuple(r.value for r in Role)),
@@ -682,6 +694,7 @@ KIND = Kind(
         Field("overrides", FieldType.RECORD, source=Source.TABLE, pattern="Overrides"),
     ),
     rules=("field-required", "field-type", "field-unknown", "link-unresolved"),
+    why="A file can be checked only against something that says what its sort of file must hold.",
 )
 
 MANIFEST = Kind(
@@ -700,6 +713,7 @@ MANIFEST = Kind(
         Field("one-off skills", FieldType.RECORD, source=Source.TABLE, pattern="One-off skills"),
     ),
     rules=("field-required", "field-type", "field-unknown"),
+    why="Files rarely say their own type. None of the 149 in the workflow library did, so the manifest gives it by path.",
 )
 
 BUILTIN = {KIND.name: KIND, MANIFEST.name: MANIFEST}

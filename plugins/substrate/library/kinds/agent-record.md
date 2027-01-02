@@ -1,6 +1,7 @@
 ---
 name: agent-record
 description: "The agents a run started, one row each time an agent's state changes: its id, its task, its state and how long to wait before it counts as stuck."
+why: "The session that started the agents can die, and they must still be found from outside it."
 format: tsv
 rules: [field-required, field-type, field-unknown]
 triggers: ["agent-record", "agents.tsv"]

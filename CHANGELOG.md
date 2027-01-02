@@ -2,6 +2,12 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:upgrade` in a repository that uses Substrate to bring its files up to date.
 
+## 0.19.0
+
+### New
+
+- **Ask what any part of Substrate is, and why it is there.** `python3 .substrate/substrate parts --words` explains the nine words Substrate uses, then gives one line for each part of your repository. Each rule and each type Substrate ships also says why it exists. Add a name, such as `parts --words lines-max`, to look up one. A type of your own can say it too, with a `why:` line in its file, or `why` in its answers when `/substrate:define` wrote it.
+
 ## 0.18.0
 
 ### New

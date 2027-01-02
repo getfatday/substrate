@@ -1,6 +1,7 @@
 ---
 name: resume-note
 description: "The note a pause leaves for the next session: the goal, where the work stopped, what is done, what comes next, the key files and the gotchas."
+why: "A session that knows nothing of the work must be able to pick it up."
 rules: [field-type, field-unknown, section-required, link-unresolved]
 triggers: ["resume-note", "RESUME.md"]
 ---

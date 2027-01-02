@@ -46,6 +46,8 @@ Run `python3 .substrate/substrate parts` to see each kind, the words that open i
 
 Name one thing, such as `parts deploy`, to see what it points at and what points at it. `parts --json` gives everything as data.
 
+Run `python3 .substrate/substrate parts --words` to learn what each part is. It explains the nine words Substrate uses, then gives one line for each part, and for each rule and kind the reason it is there. Add a name, such as `parts --words lines-max`, to look up one.
+
 Run `python3 .substrate/substrate changed` to see what you changed since the last commit and what should happen next: a file written from the one you edited, a step its type asks for, a link that now leads nowhere. Add `--staged` for what you are about to commit, or a commit or branch to compare with that.
 
 ## See what changed

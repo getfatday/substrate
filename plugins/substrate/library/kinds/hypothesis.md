@@ -1,6 +1,7 @@
 ---
 name: hypothesis
 description: "A claim nobody has proven yet, the test that could show it wrong, and the evidence so far."
+why: "Without one, work treats a claim as settled with nothing to show for it."
 rules: [field-required, field-type, field-unknown, section-required, status-transition, evidence-linked]
 triggers: ["hypothesis"]
 ---

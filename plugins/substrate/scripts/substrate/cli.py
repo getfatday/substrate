@@ -1,4 +1,6 @@
-"""`python3 -m scripts.substrate.cli check [paths] [--root DIR] [--manifest FILE] [--base REV] [--staged] [--json]`
+"""The commands of `substrate`: what each takes, prints and exits with.
+
+`python3 -m scripts.substrate.cli check [paths] [--root DIR] [--manifest FILE] [--base REV] [--staged] [--json]`
 `python3 -m scripts.substrate.cli check --as KIND PATH... [--root DIR] [--manifest FILE] [--json]`
 `python3 -m scripts.substrate.cli index [--root DIR] [--manifest FILE]`
 `python3 -m scripts.substrate.cli routes [--root DIR] [--manifest FILE]`
@@ -8,7 +10,7 @@
 `python3 -m scripts.substrate.cli supersession scan|fix --portfolio ROOT [--type KIND]`   (supersession.py)
 `python3 -m scripts.substrate.cli contradiction --portfolio ROOT [...]`                   (contradiction.py)
 `python3 -m scripts.substrate.cli plan next|claim|land|release FILE [...]`                (steps.py)
-`python3 -m scripts.substrate.cli parts [PATH...] [--tested WHERE | --same WHY]`           (parts.py)
+`python3 -m scripts.substrate.cli parts [PATH...] [--words | --tested WHERE | --same WHY]`  (parts.py)
 `python3 -m scripts.substrate.cli inherit --marker FILE --portfolio ROOT [...]`           (inherit.py)
 
 `check` prints one line per violation (file, rule id, message, fix hint), then one per note, a
@@ -30,6 +32,7 @@ manifest's target adapters reads it, a folder per target beside the manifest (re
 `inherit` prints the fields a new file takes from its parent, for a kind's `After: create` hook.
 `plan` says which steps of a plan can start now, and records who holds each and where it landed.
 `parts` shows how the types, skills, playbooks and files fit together, and which texts to try again.
+`parts --words` says what each part is, in nine words (dictionary.py).
 `guard` reads its folder from CLAUDE_PROJECT_DIR, as Claude Code sets it for a hook, else the current
 folder.
 """
@@ -45,6 +48,23 @@ from pathlib import Path
 
 from . import adapt, behind, bind, bring_in, changed, children, contradiction, enrich, githooks, guard, history, index, inherit, kindskill, parts, provenance, rendered, routes, steps, supersession, validate
 from .model import ANY_KIND, BUILTIN, LIBRARY_KINDS, WORKFLOW_KINDS, Instance, Kind, Link, Manifest, Note, Violation
+
+# Each command and what it does, as `--help` and the dictionary (dictionary.py) print it.
+COMMANDS = {
+    "check": "report every violation, one per line",
+    "index": "write the disclosure index beside the manifest",
+    "routes": "write the routing table beside the manifest",
+    "render": "write the library as each target adapter reads it, a folder per target beside the manifest",
+    "guard": "the PreToolUse hook: refuse an edit that breaks its file's kind (reads the hook's JSON on stdin)",
+    "supersession": "scan or fix the supersedes and superseded-by links",
+    "contradiction": "group the files that may contradict each other, as JSON",
+    "inherit": "print the fields a new file takes from the parent a spawn marker names",
+    "enrich": "propose values for a kind's link fields, and apply the confirmed ones",
+    "bring-in": "make files written without Substrate files of a kind, with their content kept",
+    "plan": "say which steps of a plan can start, and record who holds each and where it landed",
+    "parts": "show how the types, their skills, playbooks and files fit together, what each part is, and which texts to try again",
+    "changed": "show what differs from a commit, and what each difference sets off",
+}
 
 
 @dataclass(frozen=True)
@@ -229,24 +249,17 @@ def main(argv: list[str] | None = None) -> int:
     host = argparse.ArgumentParser(add_help=False)
     host.add_argument("--root", type=Path, default=Path.cwd(), help="the host repository (default: the current folder)")
     host.add_argument("--manifest", type=Path, help="the manifest (default: ROOT/.substrate/manifest.md)")
-    run = sub.add_parser("check", parents=[host], help="report every violation, one per line")
+    run = sub.add_parser("check", parents=[host], help=COMMANDS["check"])
     run.add_argument("paths", nargs="*", type=Path, help="report only files under these paths (default: the whole root)")
     run.add_argument("--json", action="store_true", help="print the violations as JSON")
     run.add_argument("--base", help="the git revision status changes are measured from (default: HEAD)")
     run.add_argument("--staged", action="store_true", help="check the files as the index holds them, as a commit will record them")
     run.add_argument("--as", dest="kind", metavar="KIND", help="check each path against this kind, inside the root or outside it, and nothing else")
-    sub.add_parser("index", parents=[host], help="write the disclosure index beside the manifest")
-    sub.add_parser("routes", parents=[host], help="write the routing table beside the manifest")
-    sub.add_parser("render", parents=[host], help="write the library as each target adapter reads it, a folder per target beside the manifest")
-    sub.add_parser("guard", help="the PreToolUse hook: refuse an edit that breaks its file's kind (reads the hook's JSON on stdin)")
-    sub.add_parser("supersession", help="scan or fix the supersedes and superseded-by links (supersession --help)")
-    sub.add_parser("contradiction", help="group the files that may contradict each other, as JSON (contradiction --help)")
-    sub.add_parser("inherit", help="print the fields a new file takes from the parent a spawn marker names (inherit --help)")
-    sub.add_parser("enrich", help="propose values for a kind's link fields, and apply the confirmed ones (enrich --help)")
-    sub.add_parser("bring-in", help="make files written without Substrate files of a kind, with their content kept (bring-in --help)")
-    sub.add_parser("plan", help="say which steps of a plan can start, and record who holds each and where it landed (plan --help)")
-    sub.add_parser("parts", help="show how the types, their skills, playbooks and files fit together, and which texts to try again (parts --help)")
-    sub.add_parser("changed", help="show what differs from a commit, and what each difference sets off (changed --help)")
+    for name, does in COMMANDS.items():
+        if name in ("index", "routes", "render"):
+            sub.add_parser(name, parents=[host], help=does)
+        elif name != "check":  # each reads its own flags, above
+            sub.add_parser(name, help=does + (f" ({name} --help)" if name != "guard" else ""))
     args = parser.parse_args(argv)
 
     manifest = args.manifest or args.root / ".substrate" / "manifest.md"

@@ -2,6 +2,7 @@
 name: pr-description
 display: PR description
 description: "A pull request's body: why, what changed, scope, tradeoffs, blast radius and verification, in that order, under 40 lines."
+why: "Every pull request then reads in the same order, and its text can be checked before it is posted."
 lines-max: 40
 rules: [field-type, field-unknown, section-order, sections-closed, lines-max, link-unresolved]
 triggers: ["pr-description"]

@@ -1,6 +1,7 @@
 ---
 name: feature-map
 description: "One user-facing feature of an app: what it does, how a user reaches it, how to drive it, and its traps."
+why: "An agent that has never seen the app can use the feature and prove that it works."
 rules: [field-type, field-unknown, section-required, section-order, sections-closed]
 triggers: ["feature-map"]
 ---

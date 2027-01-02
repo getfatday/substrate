@@ -1,6 +1,7 @@
 ---
 name: decision-log
 description: "A run's decisions, one row each: when, the phase, what was decided, why, the evidence and the result."
+why: "A person who was away can check each decision and what it rested on."
 format: tsv
 rules: [field-required, field-type, field-unknown]
 triggers: ["decision-log", "decisions.tsv"]

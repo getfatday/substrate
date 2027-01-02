@@ -1,6 +1,7 @@
 ---
 name: skill
 description: A skill folder. Its SKILL.md names the skill and when it runs, and the folder holds every file the body names.
+why: "A skill that agents always see costs tokens in every session, and a file it names may not be in its folder."
 bundle: [scripts, references]
 visible: true
 triggers: [skill]

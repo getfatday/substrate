@@ -1,6 +1,7 @@
 ---
 name: prompt
 description: A prompt kept in a file, which a program or a person hands to an agent as its whole task.
+why: "A change to it shows in review, and it can be tried before it is used."
 rules: [frontmatter-yaml]
 triggers: [prompt]
 ---

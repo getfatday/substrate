@@ -1,4 +1,4 @@
-"""Harness adapters: docs/plan.md, Core kinds and P12.
+"""Write a playbook in one harness's own names, as its adapter gives them (docs/plan.md, Core kinds and P12).
 
 `python3 -m scripts.substrate.adapt PLAYBOOK --adapter FILE [--without CAPABILITY ...] [--at PATH]`
 

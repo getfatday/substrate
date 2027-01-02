@@ -1,6 +1,7 @@
 ---
 name: plan
 description: "A multi-phase plan: what changes, its PRs in landing order with their boxes, and what stays unproven."
+why: "A later session reads from it what was approved and what is still to do."
 rules: [field-required, field-type, field-unknown, section-required, depends-on, goal-covered, link-unresolved, status-transition, approval-signed, steps-kept]
 triggers: ["plan"]
 ---

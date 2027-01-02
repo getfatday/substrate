@@ -1,4 +1,6 @@
-"""`python3 -m scripts.substrate enrich [--root ROOT] [--manifest PATH] --kind NAME [--field NAME]`, where `--type` is another name for `--kind`
+"""Find the links a file of a type ought to have, and write the ones a person confirms.
+
+`python3 -m scripts.substrate enrich [--root ROOT] [--manifest PATH] --kind NAME [--field NAME]`, where `--type` is another name for `--kind`
 `python3 -m scripts.substrate enrich [--root ROOT] --apply FILE [--dry-run]`
 
 Propose values for a kind's link fields, and write the ones a person confirms.

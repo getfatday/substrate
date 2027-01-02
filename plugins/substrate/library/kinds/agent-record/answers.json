@@ -1,6 +1,7 @@
 {
   "name": "agent-record",
   "description": "The agents a run started, one row each time an agent's state changes: its id, its task, its state and how long to wait before it counts as stuck.",
+  "why": "The session that started the agents can die, and they must still be found from outside it.",
   "purpose": "Autopilot keeps the record in the root agent's store, beside its decision log, and whoever starts an agent adds its row. A parent can die, so the root reads the file to find each agent, and the hourly audit counts one as stuck when it shows nothing new past its `stuck-after`. Several agents write to one file, so a change of state is a new row and the last row for an id is the current one. A row that `check` refuses is corrected in place. No rule checks that order, or that every agent has a row. It stays out of git by default, and `check` reads the working tree, so a gitignored record is checked too.",
   "format": "tsv",
   "writer": "skills/workflow/playbooks/autopilot-full.md",

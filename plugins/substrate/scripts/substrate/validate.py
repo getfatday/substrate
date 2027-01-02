@@ -1,4 +1,4 @@
-"""Check instances against their kinds. A kind lists the rule ids it enforces; RULES maps each id to its check."""
+"""Check instances against their kinds. A kind lists the rule ids it enforces; RULES maps each id to its rule: what it holds, why, and its check."""
 from __future__ import annotations
 
 import datetime
@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import adapt, parse, steps
 from .history import Base
-from .model import ANY_KIND, RESERVED, Field, FieldType, Format, Instance, Kind, Link, Note, Role, Source, Violation, reference
+from .model import ANY_KIND, RESERVED, Field, FieldType, Format, Instance, Kind, Link, Note, Role, Rule, Source, Violation, reference
 
 
 def key(ident: str) -> str:
@@ -645,41 +645,40 @@ def frontmatter_yaml(inst: Instance, kind: Kind, ctx: Context) -> Iterable[Viola
         yield Violation(inst.path, "frontmatter-yaml", f"line {line}: {reason}", "quote the value, so YAML reads it as the text it is")
 
 
-Check = Callable[[Instance, Kind, Context], Iterable[Violation]]
-
-RULES: dict[str, Check] = {
-    "field-required": field_required,
-    "field-type": field_type,
-    "field-unknown": field_unknown,
-    "section-required": section_required,
-    "section-order": section_order,
-    "sections-closed": sections_closed,
-    "lines-max": lines_max,
-    "depends-on": depends_on,
-    "goal-delivered": goal_delivered,
-    "goal-covered": goal_covered,
-    "work-traced": work_traced,
-    "link-unresolved": link_unresolved,
-    "bundle-path-unresolved": bundle_path_unresolved,
-    "status-transition": status_transition,
-    "approval-signed": approval_signed,
-    "evidence-linked": evidence_linked,
-    "steps-kept": steps_kept,
-    "capability-unhandled": capability_unhandled,
-    "name-unmatched": name_unmatched,
-    "frontmatter-yaml": frontmatter_yaml,
+# The rules a type can list. Each says what it holds and why it is there.
+RULES: dict[str, Rule] = {
+    "field-required": Rule("A file fills in each field its type requires.", "Whoever reads the file next, a person or a program, would miss something it counts on.", field_required),
+    "field-type": Rule("Each value is the sort its field asks for, such as a date or a word from a list.", "A value of another sort is read as something else, as when a hint in square brackets loads as a list.", field_type),
+    "field-unknown": Rule("A file sets only fields its type names.", "Any other field is a typo or one the type should gain, and until then nothing reads it.", field_unknown),
+    "section-required": Rule("A file has each section its type requires.", "Real resume notes left out what was checked, the traps and the next steps, and nothing noticed.", section_required),
+    "section-order": Rule("The sections a type names come in the type's order.", "A reader finds the same thing in the same place in every file.", section_order),
+    "sections-closed": Rule("A file has no section its type does not name.", "A reader goes by the headings, and 13 of 31 real pull requests had one outside the list.", sections_closed),
+    "lines-max": Rule("A file's text stays within its type's number of lines.", "A pull request's text is meant to be read in a minute, and a real one ran to 66 lines.", lines_max),
+    "depends-on": Rule("Each pull request of a plan waits only for others in the plan, and never in a circle.", "One that waits for itself, or for something that is not there, can never start.", depends_on),
+    "goal-delivered": Rule("A goal keeps every part it had, and is delivered only when each part has proof or its owner dropped it.", "A part the owner asked for could drop out with nobody seeing it.", goal_delivered),
+    "goal-covered": Rule("A draft plan names every part of its goal that is still open.", "A plan may leave a part for later, but the owner has to be told.", goal_covered),
+    "work-traced": Rule("Each row of a work model quotes its source word for word and names only what the model lists.", "Anyone can then look a row up, so a guess does not pass for a fact.", work_traced),
+    "link-unresolved": Rule("Each link field names a file that is there and is of the right type.", "When a file is renamed, moved or deleted, every file that names it would still pass.", link_unresolved),
+    "bundle-path-unresolved": Rule("Each file a skill names in its own folders is there.", "A skill copied without its files sends the agent to nothing, as three real templates did.", bundle_path_unresolved),
+    "status-transition": Rule("A file's state changes only along the moves its type allows.", "A state says that what comes before it happened, so a skipped one says something false.", status_transition),
+    "approval-signed": Rule("A file that leaves its first state names who approved it and when.", "Work must not start on a plan nobody agreed to.", approval_signed),
+    "evidence-linked": Rule("A claim that is called settled links what settled it.", "A claim is settled only when someone else can look at what was seen.", evidence_linked),
+    "steps-kept": Rule("An approved plan keeps every step, and ends only when each is done or dropped.", "What the owner agreed to could vanish, or be called done too early.", steps_kept),
+    "capability-unhandled": Rule("An adapter has what each step needs, or says that the step is skipped.", "An agent would reach a step that its harness cannot run.", capability_unhandled),
+    "name-unmatched": Rule("Each name an adapter translates is in the library's text.", "A row that matches nothing leaves the library's own name in a text for a harness that does not know it.", name_unmatched),
+    "frontmatter-yaml": Rule("A value reads the same to `check` and to YAML.", "The harness reads these files as YAML, so the value would load as something else, or not at all.", frontmatter_yaml),
 }
 
-# Rules the loader and binder report on their own, whatever a kind lists.
-STRUCTURAL = (
-    "frontmatter-invalid",
-    "table-invalid",
-    "kind-unknown",
-    "kind-mismatch",
-    "kind-invalid",
-    "manifest-invalid",
-    "collection-unmatched",
-)
+# The rules the loader and the binder report on their own, whatever a type lists.
+STRUCTURAL = {
+    "frontmatter-invalid": Rule("The lines at the top of a file can be read, with nothing to guess.", "A reader that guesses takes wrong values in silence, as one did in 7 files of the workflow library."),
+    "table-invalid": Rule("Each table has one header, and as many cells in each row.", "A missing or extra cell moves every value after it under the wrong name."),
+    "kind-unknown": Rule("A file that names its type names one the manifest has.", "With no such type, nothing would check the file."),
+    "kind-mismatch": Rule("A file that names its type agrees with the one its folder gives it.", "It would be checked as the wrong type with no word about it, as 45 files in one real repository were."),
+    "kind-invalid": Rule("A type's own file loads, and a rule checks each thing it asks for.", "A type that asks for something no rule checks would pass every file."),
+    "manifest-invalid": Rule("The manifest loads, and its rows fit the types they name.", "Without it no file has a type, so nothing is checked."),
+    "collection-unmatched": Rule("Each row of the manifest that gives files a type finds some.", "After a typo in its path, the files it meant go unchecked, and all seems well."),
+}
 
 
 def validate(instances: Iterable[Instance], ctx: Context) -> list[Violation]:
@@ -687,7 +686,7 @@ def validate(instances: Iterable[Instance], ctx: Context) -> list[Violation]:
     for inst in instances:
         kind = ctx.kinds.get(inst.kind)
         for rule_id in kind.rules if kind else ():
-            out.extend(RULES[rule_id](inst, kind, ctx))
+            out.extend(RULES[rule_id].check(inst, kind, ctx))
     return out
 
 

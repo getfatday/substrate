@@ -1,9 +1,10 @@
 """The things of a repository and the links between them, worked out from its files each time it is asked.
 
-A thing is a file of a type, a type itself, or a text of the workflow library a repository holds. A link is one thing
-that points at another, and `field` says how: a field of its type (`supersedes`), what its type declares (`extends`,
-`links to`, `runs`), or `names` for a mention in its text. A mention is a file link, a path, a name in code or in bold,
-a `/command`, or a playbook's title inside a sentence. Fenced code is an example and is not read.
+Thing and link mean what `dictionary.WORDS` says. The things read here are those with a file: each file of a type, each
+type, and each text of the workflow library a repository holds. A link's `field` says how one points at another: a field
+of its type (`supersedes`), what its type declares (`extends`, `links to`, `runs`), or `names` for a mention in its
+text. A mention is a file link, a path, a name in code or in bold, a `/command`, or a playbook's title inside a
+sentence. Fenced code is an example and is not read.
 
 `dangling` holds the links that lead nowhere. Only a form that can mean nothing else counts there: a file link, a path
 to a `SKILL.md` or a playbook, and a bold name that the word "skill" follows. Any other unknown word is only a word.
@@ -19,7 +20,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
 
-from . import parse, validate
+from . import index, parse, validate
 from .bind import display
 from .model import BUILTIN, Instance, Kind, Link, Manifest, reference
 
@@ -46,7 +47,7 @@ class Thing:
     path: str  # from the root
     name: str
     type: str
-    says: str  # its own description
+    says: str  # what it says it is (_says)
     state: str  # the value of its life cycle's field, or empty
 
     @property
@@ -75,17 +76,24 @@ class Graph:
         return {"things": [asdict(t) for t in self.things.values()], **{k: [asdict(x) for x in getattr(self, k)] for k in ("links", "dangling")}}
 
 
+def _says(name: str, frontmatter: Mapping[str, object], prose: str) -> str:
+    """What a text says it is: its description, else its title when that is more than its name, else how it opens."""
+    title = re.match(r"\s*#+ +(.+)", prose)
+    return str(frontmatter.get("description") or "") or (title[1] if title and validate.key(title[1]) != validate.key(name) else index.lead(prose))
+
+
 def _things(root: Path, manifest: Manifest, kinds: Mapping[str, Kind], instances: Iterable[Instance]) -> Iterator[Thing]:
     for name, kind in kinds.items():
         yield Thing(display(manifest.kinds[name], root), name, "kind", kind.description, "")
     for i in instances:
         cycle = kinds[i.kind].lifecycle if i.kind in kinds else None
-        yield Thing(i.path, i.id, i.kind, str(i.fields.get("description") or i.frontmatter.get("description") or ""), str(i.fields.get(cycle.field) or "") if cycle else "")
+        yield Thing(i.path, i.id, i.kind, _says(i.id, {**i.frontmatter, **i.fields}, i.prose), str(i.fields.get(cycle.field) or "") if cycle else "")
     for library in validate.libraries(root)[:1]:
         for glob, kind_name in TEXTS:
             for file in sorted((root / library).glob(glob)):
-                says = (parse.read_document(file).frontmatter or {}).get("description", "")
-                yield Thing(display(file, root), file.parent.name if file.name == "SKILL.md" else file.stem, kind_name, str(says), "")
+                doc = parse.read_document(file)
+                name = file.parent.name if file.name == "SKILL.md" else file.stem
+                yield Thing(display(file, root), name, kind_name, _says(name, doc.frontmatter or {}, doc.prose), "")
 
 
 def _declared(root: Path, manifest: Manifest, kinds: Mapping[str, Kind]) -> Iterator[Link]:

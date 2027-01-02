@@ -1,6 +1,7 @@
 ---
 name: principle
 description: One rule and the moment it applies. A principle is a hidden skill, so it extends skill.
+why: "One name stands for one whole rule that the agent has read, so a few words steer the work."
 extends: skill
 triggers: [principle]
 rules: [link-unresolved, frontmatter-yaml]

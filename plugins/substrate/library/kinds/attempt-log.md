@@ -1,6 +1,7 @@
 ---
 name: attempt-log
 description: "A hillclimb's attempts, one row each: the hypothesis, the change, the metric before and after, the tests and the verdict."
+why: "An attempt has a number before it and after it, which a log of decisions has no place for."
 format: tsv
 rules: [field-required, field-type, field-unknown]
 triggers: ["attempt-log", "attempts.tsv"]

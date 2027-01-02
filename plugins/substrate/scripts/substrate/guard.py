@@ -38,13 +38,15 @@ from pathlib import Path
 from typing import TextIO
 
 from . import bind, index, parse, routes, validate
-from .model import BUILTIN, MANIFEST, Instance, Kind, Lifecycle, Role, Violation
+from .model import BUILTIN, MANIFEST, Instance, Kind, Lifecycle, Role, Rule, Violation
 
 TOOLS = ("Edit", "Write", "MultiEdit")
 # The rules that read one file alone, by the part of the file each reads: the frontmatter, then the
 # body. status-transition is replaced by the one-step rule below.
 PARTS = (("field-required", "field-type", "field-unknown"), ("section-required",))
 CHEAP = tuple(rule for part in PARTS for rule in part)
+# The rule that only an edit can break. The guard reports the others as `check` does.
+RULES = {"kind-change": Rule("An edit does not give a file another type.", "Another type brings other states and moves, so the file would skip the ones it was under.")}
 
 
 @dataclass(frozen=True)
@@ -175,7 +177,7 @@ def _context(root: Path, manifest, kinds: dict[str, Kind], kind: Kind, inst: Ins
 
 
 def _broken(inst: Instance, kind: Kind, ctx: validate.Context) -> set[Violation]:
-    return {v for rule in CHEAP if rule in kind.rules for v in validate.RULES[rule](inst, kind, ctx)}
+    return {v for rule in CHEAP if rule in kind.rules for v in validate.RULES[rule].check(inst, kind, ctx)}
 
 
 def _kept(had: set[Violation], now: set[Violation], before: str, after: str) -> set[Violation]:

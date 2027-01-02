@@ -49,7 +49,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from . import adapt, bind, parse, provenance, validate
-from .model import ANY_KIND, BUILTIN_COMMANDS, FieldType, Format, HookKind, Instance, Kind, Manifest, OpPosition, Subscription, Violation, linked_from, reference
+from .model import ANY_KIND, BUILTIN_COMMANDS, FieldType, Format, HookKind, Instance, Kind, Manifest, OpPosition, Rule, Subscription, Violation, linked_from, reference
 
 SOURCE = "scripts/substrate/kindskill.py"
 HOME = ".claude/skills"
@@ -66,7 +66,11 @@ OPERATIONS = (
 HOOKED = "with the hooks under `## Operation hooks`"
 FOLDERS = (("playbooks", "playbooks"), ("principles", "principles"))
 HIDE = "disable-model-invocation"
-RULES = ("trigger-shared", "skills-unset", "skill-one-off")
+RULES = {
+    "trigger-shared": Rule("No two types, and no type and another skill, answer to the same words.", "A request with those words could open either one."),
+    "skills-unset": Rule("Each harness the manifest targets says which folder it reads skills from.", "A type's skill would have nowhere to go, so that harness would never offer it."),
+    "skill-one-off": Rule("A skill that opens by itself comes from a type, or has a row that says why not.", "Nothing else keeps its words apart from other skills' or its text up to date."),
+}
 HOOK_TABLES = (
     (HookKind.GUARD, "Guards", ("move", "condition", "on failure")),
     (HookKind.ACTION, "Actions", ("move", "does", "skill")),

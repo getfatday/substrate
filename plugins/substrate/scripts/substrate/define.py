@@ -8,6 +8,7 @@ earlier one:
       "name": "decision-record",                       kebab case, not yet a kind of the host
       "display": "Optional: how titles name the kind, such as Decision Record.",
       "description": "One line: what one file holds.",
+      "why": "Optional sentence: why the kind exists, such as what went wrong without it.",
       "purpose": "Optional paragraph for the kind's page.",
       "format": "Optional: markdown, the default, or tsv for a log of one record per row.",
       "files": ["decisions/*.md"],                     the globs that bind a file to the kind; a glob may
@@ -282,7 +283,7 @@ def parse_answers(data: object, manifest: Manifest, reserve: bool = True, hosted
     `reserve`, a new kind may not take a name `reserved` refuses; Substrate's own kinds pass False.
     `hosted` holds the globs other kinds' children bind to this kind (`hosted()`), which `files`
     need not list."""
-    top = _take(data, "answers", {"name": str, "extends": str, "display": str, "description": str, "purpose": str, "format": str, "writer": str, "template": str, "files": object, "lines-max": int, "rules": list, "naming": str, "triggers": list, "fields": list, "sections": list, "lifecycle": dict, "hooks": list, "scoped": list, "children": list, "mode": str, "phases": list, "typed": bool, "good": str, "lessons": list, "index": bool}, ("name", "description"))
+    top = _take(data, "answers", {"name": str, "extends": str, "display": str, "description": str, "why": str, "purpose": str, "format": str, "writer": str, "template": str, "files": object, "lines-max": int, "rules": list, "naming": str, "triggers": list, "fields": list, "sections": list, "lifecycle": dict, "hooks": list, "scoped": list, "children": list, "mode": str, "phases": list, "typed": bool, "good": str, "lessons": list, "index": bool}, ("name", "description"))
     name = top["name"]
     if not bind.NAME.fullmatch(name):
         raise DefineError(f"name `{name}` must be kebab case, such as decision-record")
@@ -438,7 +439,7 @@ def parse_answers(data: object, manifest: Manifest, reserve: bool = True, hosted
         except ValueError as e:
             raise DefineError(f"scoped[{i}]: {e}") from None
     try:
-        kind = Kind(name, description, tuple(fields), tuple(sections), rules=tuple(rules), lifecycle=lifecycle, triggers=triggers, mode=mode, phases=tuple(phases), hooks=tuple(hooks), scoped=tuple(scoped), children=tuple(children), display=_line(top.get("display", ""), "display") if "display" in top else "", format=format, lines_max=lines_max, extends=extends)
+        kind = Kind(name, description, tuple(fields), tuple(sections), rules=tuple(rules), lifecycle=lifecycle, triggers=triggers, mode=mode, phases=tuple(phases), hooks=tuple(hooks), scoped=tuple(scoped), children=tuple(children), display=_line(top.get("display", ""), "display") if "display" in top else "", format=format, lines_max=lines_max, extends=extends, why=_line(top["why"], "why") if "why" in top else "")
     except ValueError as e:
         raise DefineError(str(e)) from None
     lessons = []
@@ -525,7 +526,7 @@ def render_kind(a: Answers) -> str:
     labels = {f: label for f, _, label, _ in kindskill.OPERATIONS}
     ops = [(labels[f], f) for f in kindskill.operations(k)]
     fields = [(f.name, f.type.value, "yes" if f.required else "no", f.source.value if f.source is Source.BODY else "", f.pattern, f.target, ", ".join(f.values)) for f in k.fields]
-    head = ["---", f"name: {k.name}"] + ([f"extends: {k.extends}"] if k.extends else []) + ([f"display: {_scalar(k.display)}"] if k.display else []) + [f"description: {json.dumps(k.description, ensure_ascii=False)}"]
+    head = ["---", f"name: {k.name}"] + ([f"extends: {k.extends}"] if k.extends else []) + ([f"display: {_scalar(k.display)}"] if k.display else []) + [f"description: {json.dumps(k.description, ensure_ascii=False)}"] + ([f"why: {json.dumps(k.why, ensure_ascii=False)}"] if k.why else [])
     if k.lifecycle and k.lifecycle.field != "status":
         head.append(f"status-field: {k.lifecycle.field}")
     if k.mode is not Mode.TEMPLATE:

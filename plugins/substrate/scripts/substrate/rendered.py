@@ -1,4 +1,4 @@
-"""Rendered libraries: docs/research/render.md.
+"""Write the library as each harness reads it, a folder for each (docs/research/render.md).
 
 `substrate render --root DIR --manifest FILE` writes the library the manifest checks as each of
 its `targets` should read it, one folder per adapter beside the manifest: `x.manifest.md` and the
@@ -30,10 +30,10 @@ import os
 from pathlib import Path
 
 from . import adapt, bind, parse, routes
-from .model import Instance, Kind, Manifest, Violation
+from .model import Instance, Kind, Manifest, Rule, Violation
 
 ROUTES = "routes.md"
-RULES = ("render-stale",)
+RULES = {"render-stale": Rule("Each library copy written for a harness is what its source gives now.", "Agents read the copy, so a change to the source would not reach them.")}
 # Folders a render never copies or compares: git's, Python's caches, and the one the plugin
 # loader writes into a plugin while a session uses it.
 SKIP = frozenset({".git", "__pycache__", ".in_use"})

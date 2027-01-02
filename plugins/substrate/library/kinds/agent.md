@@ -1,6 +1,7 @@
 ---
 name: agent
 description: A subagent persona. It names its model, its tools and the skills it reads before any work.
+why: "An agent told to read a skill that is not there starts without its instructions."
 rules: [field-required, field-type, link-unresolved, frontmatter-yaml]
 triggers: [agent, subagent]
 ---

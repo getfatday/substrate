@@ -1,6 +1,7 @@
 ---
 name: adapter
 description: A harness. It says which capabilities the harness has, the skip line for each it lacks, and its name for each library name.
+why: "The library is written in one harness's words, so another harness needs its own word for each, in a table a program can read and check."
 rules: [field-required, field-type, field-unknown, capability-unhandled, name-unmatched]
 ---
 

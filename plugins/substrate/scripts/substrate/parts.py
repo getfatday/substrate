@@ -3,6 +3,7 @@
     parts                                each type, the words that open it, its skill, the playbook its steps come from,
                                          its files, and each text for agents whose last test no longer counts
     parts NAME ...                       one thing, by its name or path: what it points at and what points at it (graph.py)
+    parts --words [NAME ...]             the nine words, then what each part is, a line each (dictionary.py)
     parts --json                         every thing and every link, as data
     parts --tested WHERE PATH ...        these texts were tried as they stand. WHERE is the page, or a few words on it
     parts --same WHY PATH ...            what changed since alters no meaning, so the last test stands
@@ -10,7 +11,7 @@
 Only a test is written down, in `tested.json` beside the manifest, since no file can show it. A text for agents is a
 file of a kind in TEXT_KINDS or of one that extends it, and that Substrate did not write: what it generates is as good
 as its source, which is where a change goes. Its test stops counting when its words change, or when a rule
-of its type's playbook does. A rule is a paragraph, a step or a row, so the list names the one that changed. An edit
+of its type's playbook does. Each paragraph, step or row of a playbook counts as one, so the list names the one that changed. An edit
 alone never brings a text up to date (docs/research/architecture.md).
 
 It fails nothing and `check` does not run it: a new rule flags every text at once, and a person picks which to try
@@ -28,7 +29,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path, PurePosixPath
 
-from . import graph, kindskill, provenance, validate
+from . import dictionary, graph, kindskill, provenance, validate
 from .bind import beside, display
 from .model import WRITER, Instance, Kind, Manifest, reference
 
@@ -170,6 +171,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--manifest", type=Path, help="the manifest (default: ROOT/.substrate/manifest.md)")
     parser.add_argument("--json", action="store_true", help="print every thing and link as JSON")
     how = parser.add_mutually_exclusive_group()
+    how.add_argument("--words", action="store_true", help="say what each part is, and why each rule and type exists, after the nine words it is said in")
     how.add_argument("--tested", default="", metavar="WHERE", help="write down that these texts were tried as they stand, and where the test is")
     how.add_argument("--same", default="", metavar="WHY", help="write down that the last test stands, and why")
     args = parser.parse_args(argv)
@@ -179,6 +181,13 @@ def main(argv: list[str]) -> int:
     if report is None or report.manifest is None:
         print(f"substrate parts: no manifest at {manifest} that loads", file=sys.stderr)
         return 2
+    if args.words:
+        try:
+            print("\n".join(dictionary.lines(root, report, args.paths)))
+        except KeyError as e:
+            print(f"substrate parts: nothing here is named {e.args[0]}", file=sys.stderr)
+            return 2
+        return 0
     found = parts(root, report.manifest, report.kinds, report.instances)
     held, book = texts(root, found), Book.beside(manifest)
     paths = [display((root / p).resolve(), root) for p in args.paths]

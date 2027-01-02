@@ -1,6 +1,7 @@
 ---
 name: procedure
 description: A playbook other playbooks call. It owns no outcome and gives no reply, so neither line is required.
+why: "The playbook that calls it owns the outcome and the reply, so it needs neither line."
 extends: playbook
 role: procedure
 rules: [field-required]

@@ -1,6 +1,7 @@
 ---
 name: playbook
 description: An entry playbook. It names the outcome its runner owns and ends with what the reply must hold.
+why: "Only habit held playbooks to their form, and one had no owner line and another did not say what to reply."
 role: entry
 triggers: [playbook]
 rules: [field-required]

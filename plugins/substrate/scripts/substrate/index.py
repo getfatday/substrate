@@ -1,4 +1,4 @@
-"""The disclosure index and the always-on budget: docs/plan.md, Progressive disclosure and P3.
+"""The disclosure index, a list of the types and skills for agents, and what the skills they always see cost (docs/plan.md, Progressive disclosure and P3).
 
 The index is L0 of progressive disclosure: one row per kind, with the skill a kind with triggers
 has (kindskill.py), and one per instance of a playbook, principle or skill kind, or of a kind that
@@ -20,7 +20,7 @@ from pathlib import Path
 
 from . import bind, kindskill
 from .bind import display
-from .model import KIND, Instance, Kind, Manifest, Violation
+from .model import KIND, Instance, Kind, Manifest, Rule, Violation
 
 # The kinds the router dispatches to. Their instances, and those of kinds extending them, get a row.
 INDEXED = ("playbook", "principle", "skill")
@@ -36,7 +36,10 @@ PER_LINE = 8
 CHARS_PER_TOKEN = 3.0
 
 # Rules `check` reports for the whole host, beside the validator's and the loader's.
-RULES = ("index-stale", "budget-exceeded")
+RULES = {
+    "index-stale": Rule("The committed index lists the types, skills and playbooks that are there.", "An agent that needs another type looks it up in the index, so an old one sends it wrong or nowhere."),
+    "budget-exceeded": Rule("The skills an agent always sees stay within the manifest's budget.", "Each one costs tokens in every session, whether or not it runs."),
+}
 
 
 def path(manifest: Manifest) -> Path:
@@ -52,17 +55,26 @@ def _row(*cells: str) -> str:
     return "|" + "|".join(f" {_cell(c)} " if c else " " for c in cells) + "|"
 
 
+def first(text: str) -> str:
+    """The first sentence of a text, on one line."""
+    text = " ".join(text.split())
+    found = SENTENCE.match(text)
+    return found.group() if found else text
+
+
+def lead(prose: str) -> str:
+    """How a document opens, past its title: what it sets in bold first, else its first sentence."""
+    opening = next((p.strip().removeprefix("- ") for p in re.split(r"\n\s*\n", prose) if p.strip() and not p.strip().startswith("#")), "")
+    bold = re.match(r"\*\*(.+?)\*\*", opening, re.S)
+    return first(opening) if bold is None else " ".join(bold[1].split())
+
+
 def summary(inst: Instance) -> str:
     for name in SUMMARY:
         value = inst.fields.get(name)
         if isinstance(value, str) and value.strip():
             return value
-    for paragraph in re.split(r"\n\s*\n", inst.prose):
-        text = " ".join(paragraph.split())
-        if text and not text.startswith("#"):
-            first = SENTENCE.match(text)
-            return first.group() if first else text
-    return ""
+    return lead(inst.prose)
 
 
 def indexed(inst: Instance, kinds: dict[str, Kind]) -> bool:

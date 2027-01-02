@@ -1,6 +1,7 @@
 ---
 name: goal
 description: "What an owner asked for as a bill of materials: each part, what it needs first, where it lands, and the proof that it got there."
+why: "No part of what the owner asked for is left out without a word."
 rules: [field-required, field-type, field-unknown, section-required, goal-delivered, status-transition]
 triggers: ["goal"]
 ---

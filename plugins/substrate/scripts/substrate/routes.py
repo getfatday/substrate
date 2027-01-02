@@ -1,4 +1,4 @@
-"""The router's routing table: docs/plan.md, Triggers and visibility, and P9.
+"""The table of what the library holds, with when to pick each and what calls it (docs/plan.md, Triggers and visibility, and P9).
 
 The table lists what the library holds. One sits at the root of the library rendered for each
 harness (rendered.py), where a host's copy also carries the library's stamp. The `workflow` skill
@@ -25,10 +25,10 @@ from pathlib import Path
 from . import bind, validate
 from .bind import display
 from .index import _row
-from .model import BUILTIN, Instance, Kind, Manifest, Role, Violation
+from .model import BUILTIN, Instance, Kind, Manifest, Role, Rule, Violation
 
 # Rules `check` reports for the whole host, beside the index's.
-RULES = ("routes-stale",)
+RULES = {"routes-stale": Rule("The committed routing table is what the library holds now.", "An old table names playbooks that moved and misses new ones.")}
 
 # How a playbook step names what it calls, measured on the 22 playbooks of workflow library
 # 0.15.51: (pattern, the kind the name must be, a prefix the name leaves out). A name that

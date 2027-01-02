@@ -1,6 +1,7 @@
 ---
 name: eval-result
 description: "An eval's preregistration, frozen before the first run: the variants, tasks, cells, checks, exclusion rule and promote threshold. Its result is added after the runs."
+why: "The rules are set before the first run, so nobody can fit them to the result, and the result outlives the chat."
 rules: [field-type, field-unknown, section-required, link-unresolved]
 triggers: ["eval-result"]
 ---

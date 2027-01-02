@@ -1,6 +1,7 @@
 {
   "name": "hypothesis",
   "description": "A claim nobody has proven yet, the test that could show it wrong, and the evidence so far.",
+  "why": "Without one, work treats a claim as settled with nothing to show for it.",
   "purpose": "A hypothesis states one claim, and the results that would support it or refute it, written before anyone looks for them. It stays `open` until the evidence settles it. `check` reports one marked `supported` or `refuted` whose `Evidence` section links nothing. It cannot tell whether the evidence is any good: a reader judges that.",
   "files": ["docs/hypotheses/*.md"],
   "triggers": ["hypothesis"],
