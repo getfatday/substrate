@@ -583,7 +583,7 @@ def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), 
     found, malformed = scan(host, overlay, aimed.watched)
     source = Source.at(plugin) if plugin is not None else substrate
     sources = {s.name: s for s in (substrate, source)}
-    ours = [h for h in found if h.stamp.factory in sources]
+    ours = [h for h in found if h.stamp.factory in sources and not materialize.copied(h.entry, h.stamp)]
     fresh = not ours and not (host / materialize.MANIFEST).exists()
     others = [f"{h.path}: from {h.stamp.factory} {h.stamp.factory_version}, which this run does not hold; name it with --plugin to upgrade it" for h in found if h.stamp.factory not in sources]
     # What came with the rendered library: its agents and the router. Each goes once
@@ -599,9 +599,9 @@ def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), 
     if setup:  # a library or a template that lost its stamped file still stands there
         library = "library" in parts or (host / materialize.LIBRARY_HOME / f"workflow.{materialize.LIBRARY_TARGET}").is_dir()
     library = library or any(h.entry.startswith(materialize.LIBRARY_HOME + "/") and h.stamp.factory == substrate.name for h in ours)
-    own = materialize.own_kinds(host, materialize.host_manifest(host, overlay))
+    own, adapters = materialize.own_kinds(host, materialize.host_manifest(host, overlay)), materialize.own_adapters(host)
     harnesses, name = _library_as_held(ours, materialize.host_manifest(host, overlay), names, materialize.host_name(host, overlay))
-    quiet = materialize.quiet_kinds(host, materialize.host_manifest(host, overlay), name) if library else {}
+    quiet = materialize.quiet_kinds(host, materialize.host_manifest(host, overlay), name, library)
     # A template the source offers is available while no stamp came from it, this run does not
     # bring it, and no skill of the host's holds its name, which taking it would conflict with.
     taken = {PurePosixPath(h.stamp.source).parent.as_posix() for h in ours if h.stamp.factory == source.name}
@@ -611,7 +611,7 @@ def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), 
         bundles = (*bundles, *(t for t in available if (name_of := PurePosixPath(t).name) in parts or (host / materialize.SKILLS_HOME / name_of).is_dir()))
     bundles = tuple(dict.fromkeys(p.as_posix() for p in [*bundled, *map(PurePosixPath, bundles)]))
     available = tuple(t for t in available if t not in bundles)
-    b = materialize.keep_own(materialize.build(plugin, bundles, ci, library, name, harnesses, quiet), own)
+    b = materialize.keep_own(materialize.build(plugin, bundles, ci, library, name, harnesses, quiet), own, adapters)
     taking, keeping = _selected(host, overwrite, ours, "overwrite"), _selected(host, detach, ours, "detach")
     if taking & keeping:
         raise UpgradeError(f"{sorted(taking & keeping)[0]}: named by both --overwrite and --detach")
@@ -665,7 +665,7 @@ def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), 
     skills |= {a.path: a.origin for a in b.artifacts if a.source == source and a.entry == BUNDLE and a.origin != materialize.ROUTER}
     materialize.single_tier(source, {p: (materialize.held(host, steps, p) or "", origin) for p, origin in skills.items()})
     agents = {h.entry for h in ours if h.entry in companions and h.stamp.source not in materialize.ROUTERS} | {a.path for a in b.artifacts if a.home == materialize.AGENTS_HOME}
-    warnings = unread + unreadable + materialize.clashes(own) + materialize.quieted({k: v for k, v in quiet.items() if k not in own}) + ([] if setup else materialize.twice(host, steps, substrate, agents))
+    warnings = unread + unreadable + materialize.clashes(own, adapters) + materialize.quieted({k: v for k, v in quiet.items() if k not in own}) + ([] if setup else materialize.twice(host, steps, substrate, agents))
     return Plan(tuple(verdicts), tuple(steps), tuple(others), b.left_out, tuple(warnings), migrated, tuple(f"{p}: {why}" for p, why in sorted(malformed.items())), _untracked(host, found, malformed), available, aimed, fresh)
 
 

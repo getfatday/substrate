@@ -2,10 +2,17 @@
 # checker, each against its parent, as the pre-commit hook checks it. A clone where the hook is
 # off, or a commit made with --no-verify, is caught here. Each commit is checked by the checker
 # it holds; one from before Substrate was materialized is skipped.
+#
+# Then it tries each adapter the manifest names on its saved answers, with made-up keys, so that a
+# try that fails, or that nobody made, is caught here too. A pull request from a fork runs its own
+# programs in this job. They find no secret here, and the job's token can only read. Keep it so:
+# name no secret in this file, and leave `pull_request` as it is.
 name: substrate-check
 on:
   push:
   pull_request:
+permissions:
+  contents: read
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -13,6 +20,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -37,3 +45,5 @@ jobs:
           echo "check the tree at $(git log -1 --format='%h %s')"
           python3 .substrate/substrate check || status=1
           exit $status
+      - name: substrate try, each adapter the manifest names
+        run: python3 .substrate/substrate try

@@ -3,6 +3,7 @@ name: adapter
 description: How Substrate reaches one system. For a harness, where agents live, it holds what the harness can do and its name for each library name. For any other, such as a ticket tracker, it names the program for each thing Substrate may ask.
 why: "Each system has words and limits of its own, so they stand in one file that a program reads and checks, and nothing else has to know them."
 rules: [field-required, field-type, field-unknown, adapter-abilities, adapter-name-taken, capability-unhandled, name-unmatched]
+triggers: [connect a system, ticket system, issue tracker]
 ---
 
 # Adapter
@@ -19,7 +20,7 @@ An adapter is a markdown file that says how Substrate reaches one system. What i
 3. Name it in the manifest, with a row at the top of `## Collections`: `| .substrate/adapters/<name>.md | adapter |`. An adapter with no row of its own never runs.
 4. Run `python3 .substrate/substrate try <name>` until nothing fails, and commit what it writes with the adapter.
 
-`check` starts none of its programs. It refuses an adapter whose files are not the ones in the last run that passed.
+`check` starts none of its programs. It refuses an adapter whose files are not the ones in the last run that passed. Those are the typed file and what is in its folder, so keep all its code there. When code it takes from elsewhere changes, `check` asks for no new run. Substrate's job on GitHub, where the repository has it, runs `try` at each push.
 
 - `name` is the file's name, and its folder's.
 - `contract: 1` is the form of question and answer below.
@@ -63,7 +64,7 @@ Never print an empty `all` when the system did not answer. Whoever asked would t
 
 ### Saved answers
 
-In a try, `SUBSTRATE_SAVED` names a folder, each key holds a made-up value, one that ends in `?` is not set, and the program reads in the folder what it would ask the system for. So save what the system itself said, cut short and with nothing private in it. The folder `saved/` beside the programs has one folder for each moment:
+In a try, `SUBSTRATE_SAVED` names a folder, each key holds a made-up value, one that ends in `?` is not set, and the program reads in the folder what it would ask the system for. So save what the system itself said, cut short and with nothing private in it. Look for the variable first, since nothing keeps a program from the network in a try: one that does not look asks the real system. The folder `saved/` beside the programs has one folder for each moment:
 
 | moment | What the system said |
 |---|---|

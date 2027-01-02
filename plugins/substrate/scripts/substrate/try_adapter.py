@@ -1,7 +1,8 @@
-"""`substrate try NAME [--live]`: hold an adapter to what every adapter must do, and write down that it did.
+"""`substrate try [NAME] [--live]`: hold an adapter to what every adapter must do, and write down that it did.
 
     try tickets          on the saved answers beside it. When nothing fails, the run goes into `tested.json` beside the manifest
     try tickets --live   then on the system itself too, with the keys set here. It only asks, and it writes nothing down
+    try                  each adapter the manifest names, on its saved answers. A repository's CI job does this
 
 CHECKS holds the whole test, once, for the adapters that are built in too (tests/contract/test_adapters.py). A check asks
 an adapter in a moment: before a change, after it, with nothing there, with a part that did not come, and with nothing
@@ -20,7 +21,7 @@ import json
 import re
 import sys
 import tempfile
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import date
@@ -421,10 +422,16 @@ def on_saved(system: System) -> Iterator[Bench]:
         yield Bench(lambda moment: Program(system, Path(down)) if moment == "down" else at(moment), system.things, {name: a.of for name, a in system.abilities.items()}, system.id_of if system.links else None)
 
 
-def on_live(system: System) -> tuple[Bench, Answer]:
-    """The system itself, with what it lists now as what is there, and that list. Nobody wrote it down, so no check holds the list to it."""
+def on_live(system: System, linked: Collection[str]) -> tuple[Bench, Answer]:
+    """The system itself, with what it lists now as what is there, and that list. Nobody wrote it down, so no check holds the
+    list to it. One that has no list is asked about `linked`, the things that the repository's files link to."""
     adapter, types = Program(system), {name: a.of for name, a in system.abilities.items()}
-    answer = adapter.list(*types.get("list", ()))
+    if "list" in types:
+        answer = adapter.list(*types["list"])
+    else:
+        told = list(adapter.get(*linked).values())
+        found = tuple(x for a in told for x in a.found)
+        answer = Answer(Said.ALL if found else told[0].said, found, why="" if found else told[0].why)
     return Bench(lambda _: adapter, {"before": tuple(Thing(x.id, x.type, None) for x in answer.found)}, types), answer
 
 
@@ -464,7 +471,7 @@ def main(argv: list[str]) -> int:
     from . import cli  # cli runs this module, so it is read only here
 
     parser = argparse.ArgumentParser(prog="substrate try", description="Hold an adapter to what every adapter must do, on its saved answers, and write down that it did.")
-    parser.add_argument("name", help="the adapter's name, or its file")
+    parser.add_argument("name", nargs="?", help="the adapter's name, or its file (default: each one the manifest names)")
     parser.add_argument("--live", action="store_true", help="then ask the system itself too, with the keys set here. It only asks")
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="the repository (default: the current folder)")
     parser.add_argument("--manifest", type=Path, help="the manifest (default: ROOT/.substrate/manifest.md)")
@@ -476,21 +483,41 @@ def main(argv: list[str]) -> int:
         print(f"substrate try: no manifest at {manifest} that loads", file=sys.stderr)
         return 2
     named = {s.path: s for s in systems.typed(report.kinds, report.instances) if systems.named(report.manifest, s)}
-    system = next((s for s in named.values() if args.name == s.path or key(s.name) == key(args.name)), None)
-    if system is None:
+    if args.name is None and args.live:
+        print("substrate try: `--live` asks a system itself, so name the one adapter to ask through", file=sys.stderr)
+        return 2
+    if args.name is None and not named:
+        print("The manifest names no adapter with a program, so nothing was started.")
+        return 0
+    chosen = [s for _, s in sorted(named.items()) if args.name in (None, s.path) or key(s.name) == key(args.name)]
+    if not chosen:
         print("substrate try: " + unnamed(root, manifest, report, args.name), file=sys.stderr)
         return 2
+    ends = []
+    for n, system in enumerate(chosen):
+        print("\n" * (n > 0), end="", flush=True)
+        ends.append(_saved(system, root, manifest, report, named))
+        if args.name is None or ends[-1] == 2:
+            continue
+        if args.live:
+            ends.append(_live(system, sorted({it.id for _, it in report.heard.linked(report.instances) if it.system and it.system.name == system.name})))
+        else:
+            keys = f", with {' and '.join(system.keys)} set" if system.keys else ""
+            print(f"The system itself was not asked. `--live` asks it too{keys}.")
+    return max(ends)
+
+
+def _saved(system: System, root: Path, manifest: Path, report, named: Collection[str]) -> int:
+    """Try one adapter on its saved answers and write down that it holds: 0, 1 when something fails, and 2 when a fault in its file kept it from starting."""
     record = display(beside(manifest, "tested.json"), root)
     faults = [v for v in report.violations if v.file == record or v.file == system.path and v.rule_id != "adapter-untried"]
     if faults:
-        print("\n".join(["substrate try: nothing was started, since there is something to mend first", *(f"  {v.file}: {v.message}. Fix: {v.fix_hint}." for v in faults)]), file=sys.stderr)
+        print("\n".join([f"substrate try: {system.name}: nothing was started, since there is something to mend first", *(f"  {v.file}: {v.message}. Fix: {v.fix_hint}." for v in faults)]), file=sys.stderr)
         return 2
-    acts = bool(system.abilities.keys() & {*ACTS})
-    names = [n for n, c in CHECKS.items() if acts or not c.acts]
     print(f"{system.name}, on its saved answers in {display(system.folder, root)}/saved/")
     files = systems.hashes(root, system)  # before the run, which may write files of its own
     with on_saved(system) as bench:
-        failed = run(bench, names)
+        failed = run(bench, _names(system))
     book = parts.Book.beside(manifest)
     kept = {path: row for path, row in book.adapters.items() if path in named and path != system.path}
     if not failed:
@@ -499,20 +526,34 @@ def main(argv: list[str]) -> int:
         book.adapters = kept
         book.save()
     print("Nothing is written down, and `check` refuses this adapter until nothing fails." if failed else f"Written down in {record}. Commit it with the adapter.")
-    if not args.live:
-        keys = f", with {' and '.join(system.keys)} set" if system.keys else ""
-        print(f"The system itself was not asked. `--live` asks it too{keys}.")
-        return 1 if failed else 0
-    bench, listed = on_live(system)
+    return 1 if failed else 0
+
+
+def _live(system: System, linked: Collection[str]) -> int:
+    """Ask the system itself through it, and write nothing down."""
     print(f"\n{system.name}, on the system itself")
-    if "list" in system.abilities:
-        print(f"  Asked for its list, {_ended(_shown(listed))}")
-        if listed.said is Said.NOT_KNOWN:
-            print("  So nothing more was asked of it.")
-            return 1
+    lists = "list" in system.abilities
+    if not lists and not linked:
+        print("  It has no list, and no file of a type links to a thing of its, so nothing was asked. Link to one, then ask again.")
+        return 0
+    bench, told = on_live(system, linked)
+    print(f"  Asked {'for its list' if lists else 'about what the files link to'}, {_ended(_shown(told))}")
+    if told.said is Said.NOT_KNOWN:
+        print("  So nothing more was asked of it.")
+        return 1
+    names = _names(system)
     wrong = run(bench, [n for n in names if CHECKS[n].live])
-    print(f"The other {sum(not CHECKS[n].live for n in names)} need a system that changes, is empty or does not answer, so they ran on the saved answers alone." + " No agent was started, told anything or stopped." * acts)
-    return 1 if failed or wrong else 0
+    print(f"The other {sum(not CHECKS[n].live for n in names)} need a system that changes, is empty or does not answer, so they ran on the saved answers alone." + " No agent was started, told anything or stopped." * _can_act(system))
+    return 1 if wrong else 0
+
+
+def _can_act(system: System) -> bool:
+    return not system.abilities.keys().isdisjoint(ACTS)
+
+
+def _names(system: System) -> list[str]:
+    """The checks that are for it: those of acts only for one that acts."""
+    return [n for n, c in CHECKS.items() if _can_act(system) or not c.acts]
 
 
 def unnamed(root: Path, manifest: Path, report, name: str) -> str:

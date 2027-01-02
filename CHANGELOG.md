@@ -2,6 +2,18 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:setup` in a repository that uses Substrate to bring its files up to date.
 
+## 0.28.0
+
+### New
+
+- **You can ask in your own words to connect your ticket system.** Each repository that uses Substrate now has a small skill for it, with no plugin needed. Say "connect our issue tracker", and it opens the page that says how, `.substrate/kinds/adapter.md`. If your repository already has a skill or a type that answers to one of those words, yours keeps it.
+- **An update keeps every adapter of yours.** An adapter is the file and the programs that reach one other system. If you wrote one in place of Substrate's, or under a name that Substrate takes later, the update used to stop and ask you to move it. Now yours stays and Substrate's stays out, and the plan says so. A copy of `jira` under a name of your own is no longer called left over. An adapter you take over with `--detach` needs no new try.
+- **Setup says which adapters you have and which are on.** That is one line in its plan, with the row that turns one on. Setup turns none on by itself.
+- **The check on GitHub now tries your adapters.** Run `/substrate:setup`, and the job that checks each push also runs `python3 .substrate/substrate try`, which tries each adapter your manifest names on its saved answers. A record of a try that somebody wrote by hand no longer passes. If a program of yours needs more than Python and the usual shell tools, add a step to the job that installs it. A pull request from a fork runs its own programs there, so the job holds no secret and its token can only read. Keep it that way.
+- **Setup says how to turn on the check before each commit in every clone.** Git leaves it off in a new clone. Setup still gives you the command for the clone you are in, and now also names a step that can do it for everyone, such as `prepare` in `package.json`.
+- **`try NAME --live` works for an adapter that cannot list its things.** It asks about what your files link to.
+- **An adapter written for a newer Substrate says so.** `check` tells you to bring Substrate up to date, and no longer to change the number in the file.
+
 ## 0.27.0
 
 ### New

@@ -17,7 +17,7 @@ import hashlib
 import re
 import shlex
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import git, provenance
@@ -25,7 +25,7 @@ from .adapter import ABILITIES, ACTS, Sent
 from .model import Instance, Kind, Manifest, Rule, Violation
 
 KIND = "adapter"
-CONTRACT = 1  # the form of question and answer that a program speaks (program.py)
+CONTRACT = 1  # the form of question and answer that a program speaks (program.py). A later form goes beside it: a program written for 1 goes on being asked in 1 (D273)
 WAIT = 30  # the seconds a program has, where its file names none
 TAKEN = ("files", "git")  # the adapters that are built in
 MOMENTS = ("before", "after", "empty", "part")  # a folder of saved answers each
@@ -91,7 +91,9 @@ def read(inst: Instance) -> tuple[System, Wrong]:
     keys, wait = f.get("keys"), f.get("wait", WAIT)
     keys = tuple(map(str, keys)) if isinstance(keys, list) else ()
     if abilities:
-        if f.get("contract") != CONTRACT:
+        if isinstance(form := f.get("contract"), (int, float)) and form > CONTRACT:
+            wrong.append((f"it is written for contract {form}, and this repository's Substrate speaks {CONTRACT}", f"bring Substrate up to date here with `/substrate:setup`, or write its programs for `contract: {CONTRACT}`"))
+        elif form != CONTRACT:
             wrong.append((f"`contract` is {f.get('contract', 'not there')}", f"write `contract: {CONTRACT}`, the form of question and answer this Substrate speaks"))
         if inst.id != inst.file.stem:
             wrong.append((f"`name` is `{inst.id}`, and the file is {inst.file.name}", f"write `name: {inst.file.stem}`, since its folder goes by that name too"))
@@ -244,7 +246,10 @@ def hashes(root: Path, system: System) -> dict[str, str]:
     except git.GitError:
         names = list(system.folder.rglob("*"))
     files = {f.relative_to(system.file.parent).as_posix(): f for f in (system.file, *sorted(names)) if f.is_file() and "__pycache__" not in f.parts}
-    return {rel: hashlib.sha256(data).hexdigest()[:12] for rel, data in provenance.plain({rel: f.read_bytes() for rel, f in files.items()}).items()}
+    held = {rel: f.read_bytes() for rel, f in files.items()}
+    if (stamp := provenance.peek(system.file)) and stamp.tier is provenance.Tier.DETACHED:  # taken over since, which changes its stamp and nothing that runs
+        held[system.file.name] = provenance.stamp(system.file.read_text(encoding="utf-8"), replace(stamp, tier=provenance.Tier.MATERIALIZED), system.file).encode()
+    return {rel: hashlib.sha256(data).hexdigest()[:12] for rel, data in provenance.plain(held).items()}
 
 
 def _edited(root: Path, system: System) -> str:

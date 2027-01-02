@@ -11,7 +11,7 @@
 `python3 -m scripts.substrate.cli contradiction --portfolio ROOT [...]`                   (contradiction.py)
 `python3 -m scripts.substrate.cli plan next|claim|land|release FILE [...]`                (steps.py)
 `python3 -m scripts.substrate.cli parts [PATH...] [--words | --tested WHERE | --same WHY]`  (parts.py)
-`python3 -m scripts.substrate.cli try NAME [--live]`                                     (try_adapter.py)
+`python3 -m scripts.substrate.cli try [NAME] [--live]`                                   (try_adapter.py)
 `python3 -m scripts.substrate.cli hear [NAME] [--event FILE [--live]] [--json]`          (hear.py)
 `python3 -m scripts.substrate.cli agent [ID] | start [FILE] | send ID [FILE] | stop ID`   (agent.py)
 `python3 -m scripts.substrate.cli inherit --marker FILE --portfolio ROOT [...]`           (inherit.py)

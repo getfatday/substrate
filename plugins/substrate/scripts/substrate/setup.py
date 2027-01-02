@@ -33,7 +33,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from . import bind, cli, git, githooks, map_probe, materialize, migrate, provenance, sidecar, upgrade
+from . import bind, cli, git, githooks, map_probe, materialize, migrate, parse, provenance, sidecar, systems, upgrade
 from .materialize import Action, MaterializeError, Source
 from .provenance import StampError, order
 from .upgrade import State, UpgradeError
@@ -48,10 +48,12 @@ PLACES = (
     (materialize.LIBRARY_HOME, "the workflow library, so `/workflow` runs without the plugin"),
     (materialize.CHECKER_HOME, "the checker, run as `python3 .substrate/substrate check`"),
     (materialize.KINDS_HOME, "the types of file it knows, and the steps for each"),
+    (materialize.ADAPTERS_HOME, "what reaches another system, such as GitHub, once the manifest names it"),
     (".substrate", "its settings, its index and the check before each commit"),
     (materialize.SKILLS_HOME, "a small skill for each type, and the skills that check files"),
     (materialize.AGENTS_HOME, "the agents the library starts"),
     (materialize.SETTINGS, "a hook that refuses an edit that would break a typed file"),
+    ("/".join(materialize.CI), "the check of each push on GitHub, which also tries your adapters"),
 )
 
 
@@ -217,10 +219,34 @@ def opening(seen: Look) -> str:
     return f"{here}{gone} A yes would {' and '.join(filter(None, [', '.join(would[:-1]), would[-1]]))}.{bulk}"
 
 
+def adapters(seen: Look) -> str:
+    """Which adapters with a program the repository holds after this plan, and which of them the manifest names, without
+    which none runs. A row is the person's to write, and setup writes none."""
+    def reaches(text: bytes) -> bool:
+        try:
+            return any(row.get("runs") for row in parse.parse_document(text.decode("utf-8")).table("Abilities") or [])
+        except (UnicodeDecodeError, parse.ParseError):  # `check` says so
+            return False
+
+    manifest = materialize.host_manifest(seen.host, seen.plan.migrated.overlay)
+    rows = {c.glob for c in manifest.collections if c.kind == systems.KIND} if manifest else set()
+    files = {p: seen.host / p for p in (*rows, *(f"{materialize.ADAPTERS_HOME}/{f.name}" for f in (seen.host / materialize.ADAPTERS_HOME).glob("*.md")))}
+    texts = {p: f.read_bytes() for p, f in files.items() if f.is_file()} | {s.path: s.data for s in seen.plan.steps if s.action is Action.WRITE and PurePosixPath(s.path).match(f"{materialize.ADAPTERS_HOME}/*.md")}
+    found = sorted((p for p, text in texts.items() if reaches(text)), key=lambda p: PurePosixPath(p).stem)
+    stems = Counter(PurePosixPath(p).stem for p in found)
+    on, off = ([p if stems[stem] > 1 else stem for p in found for stem in [PurePosixPath(p).stem] if (p in rows) is named] for named in (True, False))
+    if not off:
+        return f"Adapters here: {materialize.names_of(on)}, all of them on" if on else ""
+    first = next(p for p in found if p not in rows)
+    said = f"{materialize.names_of(on)} {'are' if len(on) > 1 else 'is'} on, and {materialize.names_of(off)} {'are' if len(off) > 1 else 'is'} not" if on else f"{materialize.names_of(off)}, none of them on"
+    return f"Adapters here: {said}. `{materialize.MANIFEST}` turns one on with a row at the top of `## Collections`, such as `| {first} | {systems.KIND} |`"
+
+
 def notes(plan: upgrade.Plan, seen: Look) -> list[str]:
     """What the run leaves alone, and why, when a person may want to act on it."""
     own = len(seen.found(State.DETACHED))
     return [
+        *filter(None, [adapters(seen)]),
         *(f"`{v.path}` comes from a newer version than the plugin's, and stays. Update the plugin" for v in seen.found(State.AHEAD)),
         *([f"{own} that you took over {'stays' if own == 1 else 'stay'} yours"] if own else []),
         *(f"`{path}` stays as it is: {why}" for path, _, why in (line.partition(": ") for line in plan.malformed)),
@@ -283,7 +309,8 @@ def offers(host: Path) -> list[str]:
     out = []
     if hook := githooks.inactive(host):
         command = re.search(r"`(git config .+?)`", hook)
-        out.append(f"The check before each commit is off until git is told to run it. `{command[1]}` turns it on, for this clone." if command else hook.removeprefix("Substrate: "))
+        step = "The script `prepare` in `package.json` can do it, which npm runs at each install" if (host / "package.json").is_file() else "A setup script that everyone runs can do it"
+        out.append(f"The check before each commit is off until git is told to run it. `{command[1]}` turns it on, for this clone. Every other clone needs the same once, since git takes no setting from a repository. {step}." if command else hook.removeprefix("Substrate: "))
     types = [p.stem for p in sorted((host / sidecar.TYPES).glob("*.md")) if not p.name.endswith(".skill.md")]
     waiting = [t for t in types if migrate.local_name(t) not in found.manifest.kinds]
     ignored = [bind.glob_regex(g) for g in [*found.manifest.ignore, f"{sidecar.TYPES.parent.as_posix()}/**"]]

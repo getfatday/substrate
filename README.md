@@ -42,6 +42,10 @@ A file can name the files it is written from, such as `depends-on: docs/goals/la
 
 Your files may say it under another name, such as `requires`. The type of those files can mark that link, and then `changed` names each file that links to the one you edited. `/substrate:map` proposes the mark when one of your own pages says what the field means.
 
+## Connect your own system
+
+In a repository Substrate has set up, ask in your own words, such as "connect our ticket system". You get an adapter: a small program, in any language, that tells Substrate what is in that system, with saved answers that test it. Then a plan can wait for a ticket, and `python3 .substrate/substrate hear` says what changed there and what that sets off. It asks only when somebody runs it. An update keeps your adapter as it is. `.substrate/kinds/adapter.md` says how one works.
+
 ## See how the parts fit
 
 Run `python3 .substrate/substrate parts` to see each kind, the words that open it, its skill, the playbook its steps come from and its files. It also lists each skill, agent or prompt of yours that should be tried again, once you have recorded a trial with `--tested`.

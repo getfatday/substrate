@@ -228,6 +228,8 @@ def _routes(kind: Kind, at: str, ops: dict[str, str], bound: bool = True, logic_
 
     by_file = {f: (args, label, op) for f, args, label, op in OPERATIONS}
     out = [Route(by_file[f][0], f"{by_file[f][1]}: follow `{ops[f]}/{f}`{hooks(by_file[f][2])}") for f in ops]
+    if "create.md" not in ops:  # its page is all there is, as for an adapter
+        out.insert(0, Route("create", f"Create one: follow `{at}.md`, which says what one holds and how it is made{hooks('create')}"))
     if "create.md" in ops:
         out.insert(1, Route("store", f"Store one whose content is given, such as by another agent: follow `{ops['create.md']}/create.md` with that content{hooks('create')}, and ask only for what it lacks"))
     out += [
