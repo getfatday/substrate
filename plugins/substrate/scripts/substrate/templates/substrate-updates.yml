@@ -1,0 +1,112 @@
+# Brings this repository up to the newest release of Substrate, as one pull request. It opens when
+# there is something to bring, a newer release renews it, and nothing changes here until somebody merges it.
+#
+# Two jobs, so that no code of the new release ever runs beside a token that can write:
+#   plan     runs the release on a copy of this repository. Its token can only read, and is not left
+#            on disk. It hands over two files: the plan, and the change as a patch.
+#   propose  runs the lines below, git and gh, and nothing from the release or the patch. Its token
+#            can write, and it uses that for one branch and the pull request from it.
+# Keep it so: name no secret in this file, and run nothing of this repository in `propose`.
+#
+# GitHub lets no job change a file in .github/workflows, this one too, so the plan names those, and
+# `/substrate:setup` brings them. It also stops a schedule in a public repository where nothing
+# happened for 60 days, and says so by mail. Delete this file to stop the updates.
+name: substrate-updates
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+permissions: {}
+concurrency: substrate-updates
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - id: plan
+        name: what the newest release would change here
+        env:
+          SUBSTRATE: https://github.com/getfatday/substrate
+        run: |
+          release="$RUNNER_TEMP/substrate" out="$RUNNER_TEMP/out"
+          mkdir "$out"
+          git clone -q --depth 1 "$SUBSTRATE" "$release"
+          setup="$release/plugins/substrate/skills/setup/scripts/run.py"
+          python3 "$setup" . --for-review > "$out/plan.md" || { cat "$out/plan.md"; exit 1; }
+          cat "$out/plan.md"
+          plan=$(sed -n '1s/^# Setup plan //p' "$out/plan.md")
+          python3 "$setup" . --for-review --yes "$plan" > /dev/null
+          git add --all
+          git diff --cached --binary --no-renames > "$out/change.patch"
+          printf '\nMade by %s/commit/%s\n' "$SUBSTRATE" "$(git -C "$release" rev-parse HEAD)" >> "$out/plan.md"
+          if [ -s "$out/change.patch" ]; then echo "plan=$plan" >> "$GITHUB_OUTPUT"; fi
+          echo "version=$(jq -r .version "$release/plugins/substrate/.claude-plugin/plugin.json")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: substrate-update
+          path: ${{ runner.temp }}/out
+
+  propose:
+    needs: plan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # every branch, to see who wrote the one it pushes
+      - uses: actions/download-artifact@v4
+        with:
+          name: substrate-update
+          path: ${{ runner.temp }}/out
+      - name: open, renew or close the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN: ${{ needs.plan.outputs.plan }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          branch=substrate/updates out="$RUNNER_TEMP/out" pulls="repos/$GITHUB_REPOSITORY/pulls"
+          me="github-actions[bot]" mail="41898282+github-actions[bot]@users.noreply.github.com"
+          export GIT_AUTHOR_NAME="$me" GIT_AUTHOR_EMAIL="$mail" GIT_COMMITTER_NAME="$me" GIT_COMMITTER_EMAIL="$mail"
+          gh api "$pulls?state=all&per_page=100&head=$GITHUB_REPOSITORY_OWNER:$branch" > "$RUNNER_TEMP/pulls.json"
+          open=$(jq -r 'map(select(.state == "open"))[0].number // empty' "$RUNNER_TEMP/pulls.json")
+          tip=$(git rev-parse -q --verify "refs/remotes/origin/$branch" || true)
+          if [ -n "$open" ] && git log --no-merges --format=%ae "HEAD..$tip" | grep -qvxF "$mail"; then
+            echo "Pull request $open has commits of somebody else, so it stays as it is."
+            exit 0
+          fi
+          if [ -z "$PLAN" ]; then
+            echo "Nothing to bring."
+            if [ -n "$open" ]; then
+              gh api "repos/$GITHUB_REPOSITORY/issues/$open/comments" -f body="This repository has all of it by now, so there is nothing left to merge here." > /dev/null
+              gh api -X PATCH "$pulls/$open" -f state=closed > /dev/null
+            fi
+            exit 0
+          fi
+          shown=$(jq -r --arg plan "# Setup plan $PLAN" 'map(select((.body // "") | startswith($plan)))[0].html_url // empty' "$RUNNER_TEMP/pulls.json")
+          if [ -n "$shown" ]; then
+            echo "This plan is there already: $shown"
+            exit 0
+          fi
+          title="Bring Substrate to $VERSION"
+          git switch -q -C "$branch" --no-track
+          git apply --index "$out/change.patch"
+          git commit -q -m "$title"
+          git push -q --force-with-lease="$branch:$tip" origin "$branch"
+          if [ -n "$open" ]; then
+            gh api -X PATCH "$pulls/$open" -f title="$title" -F body=@"$out/plan.md" --jq .html_url
+          elif ! gh api "$pulls" -f title="$title" -f head="$branch" -f base="$GITHUB_REF_NAME" -F body=@"$out/plan.md" --jq .html_url; then
+            echo "::error::The branch $branch is there, and GitHub did not let this job open a pull request from it. In Settings, Actions, General, turn on 'Allow GitHub Actions to create and approve pull requests', then run this job again."
+            exit 1
+          fi

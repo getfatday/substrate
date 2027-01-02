@@ -60,6 +60,11 @@ Run `python3 .substrate/substrate changed` to see what you changed since the las
 
 Each version has [release notes](https://github.com/getfatday/substrate/releases) that say what is new, what is fixed and what stopped working. After an update, run `/substrate:setup` in each repository that uses Substrate.
 
+Two parts do that kind of work for you. Ask for one in your own words, such as "keep this repository up to date with Substrate by itself", or run `/substrate:setup` and name it. The plan says what your yes allows.
+
+- `updates` adds a job on GitHub that opens a pull request when there is a newer Substrate. Nothing changes until you merge it.
+- `commit-check` turns the check before each commit on in every clone where somebody starts Claude Code. To turn it on in one clone, run `python3 .substrate/substrate commit-check`.
+
 ## Report a problem
 
 [Open an issue](https://github.com/getfatday/substrate/issues/new/choose) and fill in the form. Remove anything private first. Each accepted report becomes a test, and the fix ships in a new version.

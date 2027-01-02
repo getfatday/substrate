@@ -66,6 +66,11 @@ Under HOST it writes:
                             refuses a push that adds a workflow from a token without workflow
                             permission, so a host asks for it
 
+Two parts only setup adds, with `--with updates` and `--with commit-check`, since its plan says what a
+yes to each allows: .github/workflows/substrate-updates.yml, a weekly job that opens a pull request for
+a newer Substrate, and a hook in .claude/settings.json that turns the pre-commit check on in
+each clone (githooks.turn_on).
+
 `--no-library` leaves out the library, its agents and the router, 187 files and 3.9 MB, for a host
 that does not route through the library. The rest is the checker and its wiring, which every
 other piece relies on, so it has no switch.
@@ -130,7 +135,13 @@ AGENTS_HOME = ".claude/agents"
 SETTINGS = ".claude/settings.json"
 TEMPLATES = PACKAGE / "templates"
 PRE_COMMIT = (".substrate/hooks", "pre-commit")  # (home, entry), as git's core.hooksPath names it
-CI = (".github/workflows", "substrate-check.yml")
+WORKFLOWS = ".github/workflows"
+CI = (WORKFLOWS, "substrate-check.yml")
+# The parts that run outside a person's own work, so a host takes each only when somebody names it.
+# A job is one file that GitHub runs, and COMMIT_CHECK one hook in SETTINGS.
+JOBS = {"ci": CI, "updates": (WORKFLOWS, "substrate-updates.yml")}
+COMMIT_CHECK = "commit-check"
+EXTRAS = (*JOBS, COMMIT_CHECK)
 # The workflow library and its manifest, whose targets name the adapters it must render for.
 LIBRARY = (SUBSTRATE / "library" / "workflow", SUBSTRATE / "library" / "workflow.manifest.md")
 LIBRARY_HOME = ".substrate/library"
@@ -152,13 +163,18 @@ GUARD = 'python3 "$CLAUDE_PROJECT_DIR/.substrate/substrate" guard || exit 1'
 OWN_HOOKS = {
     "PreToolUse": [{"matcher": matcher, "hooks": [{"type": "command", "command": GUARD}]} for matcher in ("Edit|Write|MultiEdit", "Agent|Task")],
 }
+# What the part COMMIT_CHECK adds. A session starts whatever becomes of it: the command has ten seconds, and never fails.
+SWITCH = 'python3 "$CLAUDE_PROJECT_DIR/.substrate/substrate" commit-check --root "$CLAUDE_PROJECT_DIR" || exit 0'
+SWITCH_HOOKS = {
+    "SessionStart": [{"matcher": "startup", "hooks": [{"type": "command", "command": SWITCH, "timeout": 10}]}],
+}
 # Every command a Substrate version has written into a host's settings. A hook that runs one is
 # Substrate's, so a later run may replace it. A command a version stops writing stays listed here.
 RETIRED = (  # the reminders decision D156 removed: advice after each edit, and a question at each session start
     'python3 "$CLAUDE_PROJECT_DIR/.substrate/substrate" lint || exit 0',
     'python3 "$CLAUDE_PROJECT_DIR/.substrate/substrate" activate',
 )
-OWN_COMMANDS = frozenset({GUARD, *RETIRED})
+OWN_COMMANDS = frozenset({GUARD, SWITCH, *RETIRED})
 # The collections a manifest needs for what a run writes: (glob, kind), each wanted while the
 # host holds an artifact entry the glob matches.
 STARTER = ((f"{KINDS_HOME}/*.md", "kind"), (f"{SKILLS_HOME}/*/SKILL.md", "skill"))
@@ -709,9 +725,18 @@ def _where(group: dict) -> dict:
     return {k: v for k, v in group.items() if k != "hooks"}
 
 
-def settings(host: Path, hooks: dict[str, list[dict]]) -> list[Step]:
+def holds(host: Path, extra: str) -> bool:
+    """Whether the host has taken one of EXTRAS. It keeps a part until somebody takes that file, or that hook, out."""
+    if extra in JOBS:
+        return host.joinpath(*JOBS[extra]).is_file()
+    file = host / SETTINGS
+    return file.is_file() and json.dumps(SWITCH) in file.read_text(encoding="utf-8", errors="replace")
+
+
+def settings(host: Path, hooks: dict[str, list[dict]], extras: Collection[str] = ()) -> list[Step]:
     """The host's project settings with Substrate's own hooks as this version writes them, and the
-    plugin's hooks added. Everything else the host has there stays.
+    plugin's hooks added. Everything else the host has there stays. The hook of COMMIT_CHECK is
+    one of them where `extras` names it or the host holds it.
 
     A hook whose command is one Substrate writes (OWN_COMMANDS) is Substrate's. One this version
     does not write in that place, an older version's or one the host changed, is removed, and the
@@ -719,7 +744,7 @@ def settings(host: Path, hooks: dict[str, list[dict]]) -> list[Step]:
     tells it from a hook the host wrote.
     """
     path = host / SETTINGS
-    wanted = [(event, _where(g), h) for event, groups in OWN_HOOKS.items() for g in groups for h in g["hooks"]]
+    wanted = [(event, _where(g), h) for own in (OWN_HOOKS, SWITCH_HOOKS if COMMIT_CHECK in extras or holds(host, COMMIT_CHECK) else {}) for event, groups in own.items() for g in groups for h in g["hooks"]]
     try:
         current = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
         merged = copy.deepcopy(current)
@@ -888,9 +913,9 @@ def _library(substrate: Source, name: str = "", harnesses: Collection[str] = ())
     return out
 
 
-def build(plugin: Path | None = None, bundles: tuple[str, ...] = (), ci: bool = False, library: bool = True, name: str = "", harnesses: Collection[str] = (), quiet: Collection[str] = ()) -> Build:
-    """Read the sources into artifacts. `name` is the host's, which its router takes, `harnesses`
-    the targets it takes the library for beside Claude Code, and `quiet` the kinds that get no
+def build(plugin: Path | None = None, bundles: tuple[str, ...] = (), extras: Collection[str] = (), library: bool = True, name: str = "", harnesses: Collection[str] = (), quiet: Collection[str] = ()) -> Build:
+    """Read the sources into artifacts. `name` is the host's, which its router takes, `extras` the parts of EXTRAS it brings,
+    `harnesses` the targets it takes the library for beside Claude Code, and `quiet` the kinds that get no
     skill (quiet_kinds). Without the library no text kind gets one: the playbook that writes them is there. Raises MaterializeError when it cannot."""
     substrate = Source.at(SUBSTRATE)
     source = Source.at(plugin) if plugin is not None else substrate
@@ -916,7 +941,7 @@ def build(plugin: Path | None = None, bundles: tuple[str, ...] = (), ci: bool = 
         skills.append(_skill(source, folder, owned, index))
     for a in skills:
         _vendor(a, owned, index)
-    artifacts += [_template(substrate, *PRE_COMMIT)] + ([_template(substrate, *CI)] if ci else [])
+    artifacts += [_template(substrate, *PRE_COMMIT)] + [_template(substrate, *job) for name_of, job in JOBS.items() if name_of in extras]
     artifacts += [_kind(substrate, p, index, quiet) for p in kind_files] + [_operation(substrate, p) for p in operation_files(kind_files, quiet)] + [_adapter(substrate, p) for p in adapter_files] + skills + (_library(substrate, name, harnesses) if library else [])
     hooks, left_out = _hooks(source, index)
 
@@ -1083,21 +1108,21 @@ def leaks(steps: list[Step]) -> None:
         raise MaterializeError(f"{leaked[0]} uses CLAUDE_PLUGIN_ROOT, which a host does not set, in a form this run cannot rewrite")
 
 
-def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), now: str | None = None, ci: bool = False, library: bool = True, targets: tuple[str, ...] | None = None) -> Plan:
+def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), now: str | None = None, extras: Collection[str] = (), library: bool = True, targets: tuple[str, ...] | None = None) -> Plan:
     """What a run would do to the host. `targets` names the harnesses each kind's skill renders for
     in place of the manifest's. Raises MaterializeError when it cannot plan."""
     host = host.resolve()
     have = host_manifest(host)
     own, adapters = own_kinds(host, have), own_adapters(host)
     quiet = quiet_kinds(host, have, host_name(host), library)
-    b = keep_own(build(plugin, bundles, ci, library, host_name(host), library_targets(have, targets), quiet), own, adapters)
+    b = keep_own(build(plugin, bundles, extras, library, host_name(host), library_targets(have, targets), quiet), own, adapters)
     now = now or utc_now()
     kinds = kind_skills(host, b.substrate, arriving(host, b, now), targets=targets)
     clash(b, kinds)
     steps = manifest(host, b, [a.path for a in [*b.artifacts, *kinds] if a.origin != ROUTER], now)
     for a in [*b.artifacts, *kinds]:
         steps += render(host, a, now)
-    steps += settings(host, b.hooks) + gitignore(host) + host_hook(host)
+    steps += settings(host, b.hooks, extras) + gitignore(host) + host_hook(host)
     leaks(steps)
     skills = [a for a in b.artifacts if a.source == b.source and a.entry == BUNDLE and a.origin != ROUTER]
     single_tier(b.source, {a.path: (held(host, steps, a.path) or "", a.origin) for a in skills})
@@ -1176,9 +1201,9 @@ def write_index(host: Path) -> Step | None:
     return step
 
 
-def materialize(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), now: str | None = None, ci: bool = False, library: bool = True, targets: tuple[str, ...] | None = None) -> Plan:
+def materialize(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), now: str | None = None, extras: Collection[str] = (), library: bool = True, targets: tuple[str, ...] | None = None) -> Plan:
     """Plan the run, and apply it when nothing conflicts, then write the index."""
-    result = plan(host, plugin, bundles, now, ci, library, targets)
+    result = plan(host, plugin, bundles, now, extras, library, targets)
     if result.conflicts:
         return result
     host = host.resolve()
@@ -1218,7 +1243,7 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         bundles = tuple(args.bundles) + (tuple(f"{TEMPLATE_HOME}/{n}" for n in templates(source or Source.at(SUBSTRATE))) if args.all else ())
         run = plan if args.dry_run else materialize
-        result = run(args.host, args.plugin, tuple(dict.fromkeys(bundles)), ci=args.ci, library=args.library, targets=args.targets)
+        result = run(args.host, args.plugin, tuple(dict.fromkeys(bundles)), extras=("ci",) * args.ci, library=args.library, targets=args.targets)
     except MaterializeError as e:
         print(f"materialize: {e}", file=sys.stderr)
         return 2

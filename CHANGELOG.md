@@ -2,6 +2,15 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:setup` in a repository that uses Substrate to bring its files up to date.
 
+## 0.31.0
+
+### New
+
+- **A repository can keep itself up to date.** Ask `/substrate:setup` for the part `updates`. A job on GitHub then looks for a newer Substrate each Monday and opens one pull request with the plan as its text. Nothing changes until you merge it. Files you edited stay as they are. Close the pull request to say no to that plan, or push a commit to it and the job leaves it to you. GitHub has to allow such a job to open a pull request, and the plan says where to turn that on. Updates to the jobs themselves still need `/substrate:setup`, since GitHub lets no job change them.
+- **The check before each commit can turn itself on in every clone.** Git leaves it off in a new clone. Ask for the part `commit-check`, and it goes on when somebody starts Claude Code there. A clone that has git hooks of its own stays as it is.
+- **One command turns that check on in the clone you are in:** `python3 .substrate/substrate commit-check`. It adds one file to `.git/hooks`. Setup used to offer `git config core.hooksPath .substrate/hooks`. Where you ran that, the check stays on.
+- **Setup's plan says what a yes allows** when a part does more than add files.
+
 ## 0.30.0
 
 ### New

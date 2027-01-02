@@ -64,8 +64,8 @@ An artifact the host lacks is new, and is written as materialize writes it. A te
 offers (materialize.templates) that the host has not taken, and holds no skill by the name of, is
 available: listed, and brought in only when named as a BUNDLE.
 
-The bundles are those the host holds from the plugin, plus each BUNDLE. The CI job comes along when
-the host holds Substrate's, or with --ci, and so does the rendered workflow library, or with
+The bundles are those the host holds from the plugin, plus each BUNDLE. Each job of Substrate's on
+GitHub (materialize.JOBS) comes along when the host holds it, the CI job with --ci too, and so does the rendered workflow library, or with
 --library. A render is a materialized artifact like any other: when the library or an adapter
 changes, the source writes other bytes, so a pristine copy is stale and an edited one is kept.
 The library's agents in .claude/agents/ and its router in .claude/skills/workflow/ come and go
@@ -85,7 +85,7 @@ parse: the run writes nothing in its place and plans the rest. A skill or comman
 from the host, in .claude/skills/ or .claude/commands/, that carries no stamp is untracked: listed
 and left. A stamped copy under .venv/,
 node_modules/, .cursor/, .cursor-plugin/, .github/ or plugins/ is another tool's or a vendored
-package's, so the run never reads it, but for Substrate's CI job. A host file in the way of a new
+package's, so the run never reads it, but for Substrate's own jobs. A host file in the way of a new
 artifact is a conflict: the run writes nothing and exits 1. It exits 2 when it cannot plan, and
 when the model would list a skill from both the plugin and the host (single tier). An agent the
 host holds that the plugin registers too is one warning, as materialize gives it.
@@ -111,7 +111,7 @@ from .model import SCHEMA_VERSION
 from .provenance import BUNDLE, FOLDERS, Provenance, StampError, Tier, order
 
 # Folders whose stamped copies are another tool's or a vendored package's, never the host's, at any
-# depth, as the document plugin's scan skips them. Substrate's own CI job is the one file it reads
+# depth, as the document plugin's scan skips them. Substrate's own jobs are the only files it reads
 # under any of them (_files).
 EXCLUDED = frozenset({".git", "__pycache__", ".venv", "node_modules", ".cursor", ".cursor-plugin", ".github", "plugins"})
 # Where the document plugin puts what it stamps in its own two forms (provenance.plugin_form).
@@ -228,15 +228,15 @@ def targets(host: Path, manifest: materialize.Manifest | None, names: tuple[str,
 
 
 def _files(host: Path, homes: tuple[str, ...] = ()) -> list[Path]:
-    """The host's files a stamp can be on: none in EXCLUDED or in another repository, but the CI job
-    and each kind's skill in one of `homes`, the folders of every harness Substrate has an adapter for."""
+    """The host's files a stamp can be on: none in EXCLUDED or in another repository, but Substrate's
+    jobs and each kind's skill in one of `homes`, the folders of every harness Substrate has an adapter for."""
     out = []
     for dirpath, dirnames, filenames in os.walk(host):
         dirnames[:] = sorted(d for d in dirnames if d not in EXCLUDED and not Path(dirpath, d, ".git").exists())
         out += [Path(dirpath, name) for name in sorted(filenames)]
-    ci = host.joinpath(*materialize.CI)
+    jobs = [file for job in materialize.JOBS.values() if (file := host.joinpath(*job)).is_file()]
     extra = [f for home in homes if EXCLUDED & set(PurePosixPath(home).parts) for f in sorted((host / home).glob(f"*/{BUNDLE}"))]
-    return out + [ci] * ci.is_file() + [f for f in extra if f not in out]
+    return out + jobs + [f for f in extra if f not in out]
 
 
 def scan(host: Path, overlay: Mapping[str, bytes] = MappingProxyType({}), homes: tuple[str, ...] = ()) -> tuple[list[Held], dict[str, str]]:
@@ -554,7 +554,7 @@ def _replaced(host: Path, artifacts: list[Artifact], held: list[Held], sources: 
     return out
 
 
-def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), overwrite: tuple[str, ...] = (), detach: tuple[str, ...] = (), now: str | None = None, ci: bool = False, library: bool = False, names: tuple[str, ...] | None = None, parts: Collection[str] | None = None) -> Plan:
+def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), overwrite: tuple[str, ...] = (), detach: tuple[str, ...] = (), now: str | None = None, extras: Collection[str] = (), library: bool = False, names: tuple[str, ...] | None = None, parts: Collection[str] | None = None) -> Plan:
     """What a run would do to the host. `parts` is for setup: it names what the
     host is to take besides what it holds, `library` or a template. That run also puts back each
     file a bundle or the library lost, and leaves out the warning that the plugin lists the
@@ -594,7 +594,7 @@ def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), 
         for h in ours
         if h.stamp.factory == source.name and h.entry.endswith("/" + BUNDLE) and h.stamp.tier is Tier.MATERIALIZED and (source.root / h.stamp.source).is_file() and h.entry not in companions
     ]
-    ci = ci or any(h.entry == "/".join(materialize.CI) and h.stamp.factory == substrate.name for h in ours)
+    extras = {*extras, *(name for name, job in materialize.JOBS.items() if any(h.entry == "/".join(job) and h.stamp.factory == substrate.name for h in ours))}
     setup = parts is not None
     if setup:  # a library or a template that lost its stamped file still stands there
         library = "library" in parts or (host / materialize.LIBRARY_HOME / f"workflow.{materialize.LIBRARY_TARGET}").is_dir()
@@ -611,7 +611,7 @@ def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), 
         bundles = (*bundles, *(t for t in available if (name_of := PurePosixPath(t).name) in parts or (host / materialize.SKILLS_HOME / name_of).is_dir()))
     bundles = tuple(dict.fromkeys(p.as_posix() for p in [*bundled, *map(PurePosixPath, bundles)]))
     available = tuple(t for t in available if t not in bundles)
-    b = materialize.keep_own(materialize.build(plugin, bundles, ci, library, name, harnesses, quiet), own, adapters)
+    b = materialize.keep_own(materialize.build(plugin, bundles, extras, library, name, harnesses, quiet), own, adapters)
     taking, keeping = _selected(host, overwrite, ours, "overwrite"), _selected(host, detach, ours, "detach")
     if taking & keeping:
         raise UpgradeError(f"{sorted(taking & keeping)[0]}: named by both --overwrite and --detach")
@@ -654,7 +654,7 @@ def plan(host: Path, plugin: Path | None = None, bundles: tuple[str, ...] = (), 
         verdicts.append(Verdict(path, State.NEW, a.source.name, "", a.source.version, f"{a.source.name} {a.source.version}, {_counts(run)}"))
         steps += _acting(run)
 
-    steps += _acting(materialize.settings(host, b.hooks) + materialize.gitignore(host) + (materialize.host_hook(host) if fresh else []))
+    steps += _acting(materialize.settings(host, b.hooks, extras) + materialize.gitignore(host) + (materialize.host_hook(host) if fresh else []))
     text = overlay[materialize.MANIFEST].decode("utf-8") if materialize.MANIFEST in overlay else None
     steps += _acting(materialize.manifest(host, b, sorted({a.path for a in [*b.artifacts, *defined, *kinds] if a.origin != materialize.ROUTER} | {h.entry for h in found if h.stamp.source not in materialize.ROUTERS}), now, text))
     materialize.leaks(steps)
@@ -758,7 +758,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         run = plan if args.dry_run else upgrade
-        result = run(args.host, args.plugin, tuple(args.bundles), tuple(args.overwrite), tuple(args.detach), ci=args.ci, library=args.library, names=args.targets)
+        result = run(args.host, args.plugin, tuple(args.bundles), tuple(args.overwrite), tuple(args.detach), extras=("ci",) * args.ci, library=args.library, names=args.targets)
     except (UpgradeError, MaterializeError, StampError) as e:
         print(f"upgrade: {e}", file=sys.stderr)
         return 2

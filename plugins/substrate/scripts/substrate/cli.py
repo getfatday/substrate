@@ -6,6 +6,7 @@
 `python3 -m scripts.substrate.cli routes [--root DIR] [--manifest FILE]`
 `python3 -m scripts.substrate.cli render [--root DIR] [--manifest FILE]`
 `python3 -m scripts.substrate.cli guard`      (a Claude Code PreToolUse hook: guard.py)
+`python3 -m scripts.substrate.cli commit-check [--root DIR]`                             (githooks.py)
 `python3 -m scripts.substrate.cli bring-in --kind KIND [PATH...] | bring-in --apply DRAFT` (bring_in.py)
 `python3 -m scripts.substrate.cli supersession scan|fix --portfolio ROOT [--type KIND]`   (supersession.py)
 `python3 -m scripts.substrate.cli contradiction --portfolio ROOT [...]`                   (contradiction.py)
@@ -43,6 +44,7 @@ refuses an adapter with no passing run of its present text, and starts none of i
 system, and writes down what each said. No other command asks: `check`, `parts`, `changed` and `plan` read that (heard.py).
 `agent` starts an agent, sends it a prompt, stops it and says how it is, in whichever harness the manifest names. Only a
 person or an agent types it. Nothing of Substrate's runs it.
+`commit-check` makes git run `check --staged` before each commit in this clone, unless the clone has hooks of its own.
 `guard` reads its folder from CLAUDE_PROJECT_DIR, as Claude Code sets it for a hook, else the current
 folder.
 """
@@ -68,6 +70,7 @@ COMMANDS = {
     "routes": "write the routing table beside the manifest",
     "render": "write the library as each target adapter reads it, a folder per target beside the manifest",
     "guard": "the PreToolUse hook: refuse an edit that breaks its file's kind, and an agent started without the operator's rules (reads the hook's JSON on stdin)",
+    "commit-check": "run the check before each commit in this clone, unless it has git hooks of its own",
     "supersession": "scan or fix the supersedes and superseded-by links",
     "contradiction": "group the files that may contradict each other, as JSON",
     "inherit": "print the fields a new file takes from the parent a spawn marker names",
@@ -270,6 +273,8 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["guard"]:  # before argparse: its exit 2 on a stray argument would read as a refusal
         return guard.main(project(), sys.stdin, sys.stdout, sys.stderr)
+    if argv[:1] == ["commit-check"]:
+        return githooks.main(argv[1:])
     if argv[:1] == ["supersession"]:
         return supersession.main(argv[1:])
     if argv[:1] == ["contradiction"]:

@@ -1,8 +1,8 @@
 #!/bin/sh
 # Substrate's pre-commit check: refuse a commit whose staged files break their kinds.
 #
-# git runs this file once core.hooksPath names its folder, which git does not carry to a clone.
-# Turn it on with `git config core.hooksPath .substrate/hooks`, unless the host runs its own hooks.
+# A clone brings no git hook, so git runs this file once `python3 .substrate/substrate commit-check`
+# has been run there. That leaves a clone with hooks of its own as it is.
 # It checks what the commit records, the index, against HEAD. A commit is one move of a file's
 # life cycle, and only one that takes in a branch may hold more. Exit 1 from the checker is a
 # verdict and refuses the commit. Any other failure lets it through with a note, as the edit-time
