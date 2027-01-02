@@ -2,6 +2,16 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:setup` in a repository that uses Substrate to bring its files up to date.
 
+## 0.23.0
+
+### New
+
+- **A repository can add an adapter of its own, for a system such as a ticket tracker.** It is a file of the type `adapter` and a program in any language, which says what is there, what one thing says and what changed. `.substrate/kinds/adapter.md` tells you how to write one. For now you can add and try an adapter. No other command reads from one yet.
+- **`python3 .substrate/substrate try <name>` tells you whether your adapter works.** It asks the program what every adapter must answer, on answers of the system that you saved. It says in plain words what holds, what fails with the answer it got, and what it skipped and why. Add `--live` to ask the system itself too.
+- **The check refuses an adapter that was not tried as it is now.** Change one of its files, and the check names that file and the command to run. It starts none of your programs.
+- **An adapter runs only when the manifest names its file.** Checking a branch from somebody else runs nothing of theirs.
+- **An adapter for a harness, such as Codex or Cursor, stays as it is.**
+
 ## 0.22.0
 
 ### New

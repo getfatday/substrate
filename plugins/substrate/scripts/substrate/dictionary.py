@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import graph, guard, index, kindskill, rendered, routes, validate
+from . import graph, guard, index, kindskill, rendered, routes, systems, validate
 from .bind import display
 from .model import BUILTIN, Rule
 
@@ -61,7 +61,7 @@ def _sentence(text: str) -> str:
 
 def rules() -> dict[str, Rule]:
     """Every rule `check` or the guard reports."""
-    return {**validate.RULES, **validate.STRUCTURAL, **index.RULES, **routes.RULES, **kindskill.RULES, **rendered.RULES, **guard.RULES}
+    return {**validate.RULES, **validate.STRUCTURAL, **index.RULES, **routes.RULES, **kindskill.RULES, **rendered.RULES, **systems.RULES, **guard.RULES}
 
 
 def _modules(root: Path) -> Iterator[Entry]:

@@ -9,7 +9,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import adapt, parse, steps
+from . import harness, parse, steps, systems
 from .adapter import Answer, Item, Said
 from .model import ANY_KIND, RESERVED, Field, FieldType, Format, Instance, Kind, Link, Note, Role, Rule, Source, Violation, reference
 
@@ -590,10 +590,13 @@ def steps_kept(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
 def capability_unhandled(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
     """An adapter must render every step: have each capability a step needs, or give its skip line.
 
-    A step needs a capability when its head names it (adapt.CAPABILITIES). The playbooks are
+    A step needs a capability when its head names it (harness.CAPABILITIES). The playbooks are
     those the check reads beside the adapter: the host's, when the manifest names it a target.
+    An adapter for a system that runs no agents has no capabilities, and no step needs it.
     """
-    adapter = adapt.Adapter.of(inst.id, inst.fields)
+    if "capabilities" not in inst.fields:
+        return
+    adapter = harness.Harness.of(inst.id, inst.fields)
     for name, by_key in ctx.index.items():
         playbook = ctx.kinds.get(name)
         for pb in by_key.values() if playbook and playbook.is_a("playbook") else ():
@@ -609,7 +612,7 @@ def capability_unhandled(inst: Instance, kind: Kind, ctx: Context) -> Iterator[V
 def _library_root(ctx: Context) -> Path | None:
     """The folder the check reads, from any instance's file and its path inside it."""
     for name, by_key in ctx.index.items():
-        for i in by_key.values() if name not in (adapt.KIND, "kind") else ():
+        for i in by_key.values() if name not in (harness.KIND, "kind") else ():
             file = str(Path(i.file))
             if not i.path.startswith(("/", "..")) and file.endswith("/" + i.path):
                 return Path(file[: -len(i.path)])
@@ -628,18 +631,34 @@ def name_unmatched(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violati
     """
     if inst.path not in ctx.targets:
         return
-    files = {i.path: adapt.mapped_text(i.file.read_text(encoding="utf-8")) for name, by_key in ctx.index.items() if name not in (adapt.KIND, "kind") for i in by_key.values()}
+    files = {i.path: harness.mapped_text(i.file.read_text(encoding="utf-8")) for name, by_key in ctx.index.items() if name not in (harness.KIND, "kind") for i in by_key.values()}
     root = _library_root(ctx)
-    for row in adapt.Adapter.of(inst.id, inst.fields).names:
+    for row in harness.Harness.of(inst.id, inst.fields).names:
         if row.file and row.file not in files and root is not None and (root / row.file).is_file():
             text = (root / row.file).read_text(encoding="utf-8")
-            files[row.file] = adapt.mapped_text(text) if row.file.endswith(".md") else text
+            files[row.file] = harness.mapped_text(text) if row.file.endswith(".md") else text
         shown = row.library if len(row.library) <= 60 else row.library[:57] + "..."
-        if row.tier and row.tier not in adapt.TIERS:
-            yield Violation(inst.path, "name-unmatched", f"the Names row for \"{shown}\" names the tier `{row.tier}`, which no render is written for", f"set its `tier` to one of {', '.join(adapt.TIERS)}, or leave it empty for both")
+        if row.tier and row.tier not in harness.TIERS:
+            yield Violation(inst.path, "name-unmatched", f"the Names row for \"{shown}\" names the tier `{row.tier}`, which no render is written for", f"set its `tier` to one of {', '.join(harness.TIERS)}, or leave it empty for both")
         elif not any(row.library in text for path, text in files.items() if not row.file or path == row.file):
             where = f"`{row.file}`" if row.file else "any file it renders"
             yield Violation(inst.path, "name-unmatched", f"the Names row for \"{shown}\" matches no text in {where}", "copy the row's text from the library as it reads now, or delete the row")
+
+
+def adapter_abilities(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
+    """An adapter says how a harness or another system is reached, in a form that can work (systems.py)."""
+    for what, mend in systems.problems(inst, inst.path in ctx.targets):
+        yield Violation(inst.path, "adapter-abilities", what, mend)
+
+
+def adapter_name_taken(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
+    """No two adapters answer to one name, and none takes the name of one that is built in."""
+    name = key(inst.id)
+    others = (by_key.get(name) for k, by_key in ctx.index.items() if k in ctx.kinds and ctx.kinds[k].is_a(systems.KIND))
+    first = next((i for i in others if i and i.path != inst.path), None)
+    if name in systems.TAKEN or first:
+        owner = f"the adapter in {first.path}" if name not in systems.TAKEN else "an adapter that is built in"
+        yield Violation(inst.path, "adapter-name-taken", f"`{inst.id}` is the name of {owner}", "give it another name, and rename its file and its folder to match")
 
 
 def frontmatter_yaml(inst: Instance, kind: Kind, ctx: Context) -> Iterable[Violation]:
@@ -670,6 +689,8 @@ RULES: dict[str, Rule] = {
     "steps-kept": Rule("An approved plan keeps every step, and ends only when each is done or dropped.", "What the owner agreed to could vanish, or be called done too early.", steps_kept),
     "capability-unhandled": Rule("An adapter has what each step needs, or says that the step is skipped.", "An agent would reach a step that its harness cannot run.", capability_unhandled),
     "name-unmatched": Rule("Each name an adapter translates is in the library's text.", "A row that matches nothing leaves the library's own name in a text for a harness that does not know it.", name_unmatched),
+    "adapter-abilities": Rule("An adapter says what its harness has, or which program does each thing its system can be asked.", "A file that says neither looks like an adapter and reaches nothing.", adapter_abilities),
+    "adapter-name-taken": Rule("No two adapters have one name, and none has a built-in one's.", "A command that asks `files` would get another system's answer.", adapter_name_taken),
     "frontmatter-yaml": Rule("A value reads the same to `check` and to YAML.", "The harness reads these files as YAML, so the value would load as something else, or not at all.", frontmatter_yaml),
 }
 

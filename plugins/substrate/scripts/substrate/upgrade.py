@@ -105,7 +105,7 @@ from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 
 from . import bind, define, kindskill, materialize, migrations, parse, provenance
-from .adapt import RenderError
+from .harness import RenderError
 from .materialize import Action, Artifact, MaterializeError, Source, Step
 from .model import SCHEMA_VERSION
 from .provenance import BUNDLE, FOLDERS, Provenance, StampError, Tier, order

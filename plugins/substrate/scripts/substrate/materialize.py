@@ -104,7 +104,7 @@ from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 
 from . import bind, cli, define, githooks, index, kindskill, parse, provenance, rendered, validate
-from .adapt import RenderError
+from .harness import RenderError
 from .files import Files
 from .index import HIDE
 from .model import BUILTIN, SCHEMA_VERSION, TEXT_KINDS, WORKFLOW_KINDS, Manifest, folder_index
@@ -454,8 +454,8 @@ def _adapter(substrate: Source, path: Path) -> Artifact:
     text = _text(path)
     doc = parse.parse_document(text)
     front = text.split("\n---\n", 1)[0] + "\n---\n"
-    harness = (doc.frontmatter or {}).get("harness") or path.stem
-    blocks = [front, f"# {harness}", f"The capabilities {harness} has, and the skip line for each it lacks, as Substrate's adapter gives them. A manifest that names this file in `targets` gets each kind's skill in the folder `skills` names."]
+    reader = (doc.frontmatter or {}).get("harness") or path.stem
+    blocks = [front, f"# {reader}", f"The capabilities {reader} has, and the skip line for each it lacks, as Substrate's adapter gives them. A manifest that names this file in `targets` gets each kind's skill in the folder `skills` names."]
     for heading, columns in ADAPTER_COLUMNS.items():
         rows = doc.table(heading) or []
         if rows or heading == "Capabilities":

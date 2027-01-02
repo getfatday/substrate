@@ -14,7 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from types import MappingProxyType
 
-from . import adapt, parse, provenance, validate
+from . import harness, parse, provenance, validate
 from .adapter import NoAnswer, Said
 from .files import LINK, Files, ignored
 from .git import Git
@@ -265,8 +265,8 @@ def load_manifest(path: Path, root: Path, text: str | None = None, pending: Cont
         if c.kind not in kinds and c.kind != KIND.name:
             return bad(f"collection `{c.glob}` names `{c.kind}`, which the Kinds table does not register")
     targets = tuple((path.parent / t).resolve() for t in f.get("targets", []))
-    if targets and adapt.KIND not in kinds:
-        return bad(f"`targets` names adapters, but the Kinds table does not register `{adapt.KIND}`")
+    if targets and harness.KIND not in kinds:
+        return bad(f"`targets` names adapters, but the Kinds table does not register `{harness.KIND}`")
     missing = [t for t, file in zip(f.get("targets", []), targets) if not file.is_file()]
     if missing:
         return bad(f"target `{missing[0]}` does not exist beside the manifest")
@@ -279,7 +279,7 @@ def load_manifest(path: Path, root: Path, text: str | None = None, pending: Cont
 
 def load_targets(manifest: Manifest, root: Path, kinds: dict[str, Kind], instances: list[Instance]) -> tuple[list[Instance], list[Violation]]:
     """Each target adapter the scan did not already bind, read as an instance of the adapter kind."""
-    kind = kinds.get(adapt.KIND)
+    kind = kinds.get(harness.KIND)
     bound = {i.file for i in instances}
     out: list[Instance] = []
     found: list[Violation] = []

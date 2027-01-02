@@ -1,6 +1,6 @@
 """Write a playbook in one harness's own names, as its adapter gives them (docs/plan.md, Core kinds and P12).
 
-`python3 -m scripts.substrate.adapt PLAYBOOK --adapter FILE [--without CAPABILITY ...] [--at PATH]`
+`python3 -m scripts.substrate.harness PLAYBOOK --adapter FILE [--without CAPABILITY ...] [--at PATH]`
 
 The workflow library is written in one harness's names. An adapter instance gives another
 harness's answer for each capability a step can need, and the text that harness uses for each
@@ -149,7 +149,7 @@ class Name:
 
 
 @dataclass(frozen=True)
-class Adapter:
+class Harness:
     name: str
     harness: str
     capabilities: dict[str, Capability]
@@ -159,7 +159,7 @@ class Adapter:
     skills: str = ""  # the folder, from a project's root, where the harness reads a project's skills
 
     @classmethod
-    def of(cls, name: str, fields: Mapping[str, object]) -> Adapter:
+    def of(cls, name: str, fields: Mapping[str, object]) -> Harness:
         """An adapter from an instance's fields. Rows it cannot read count as missing."""
         def rows(key: str) -> list[dict[str, str]]:
             value = fields.get(key)
@@ -172,13 +172,13 @@ class Adapter:
         return cls(name, harness if isinstance(harness, str) else name, caps, names, globs, skills=skills if isinstance(skills, str) else "")
 
     @classmethod
-    def read(cls, path: Path) -> Adapter:
+    def read(cls, path: Path) -> Harness:
         doc = parse.read_document(path)
         fm = doc.frontmatter or {}
         name = fm.get("name") if isinstance(fm.get("name"), str) else path.stem
         return cls.of(name, {"harness": fm.get("harness"), "verbatim": fm.get("verbatim"), "skills": fm.get("skills"), "capabilities": doc.table("Capabilities"), "names": doc.table("Names")})
 
-    def without(self, names: Iterable[str]) -> Adapter:
+    def without(self, names: Iterable[str]) -> Harness:
         """This adapter with each named capability absent, keeping its skip line."""
         caps = dict(self.capabilities)
         for name in names:
@@ -186,7 +186,7 @@ class Adapter:
             caps[name] = Capability(False, row.skip if row else "")
         return replace(self, capabilities=caps)
 
-    def at(self, tier: str) -> Adapter:
+    def at(self, tier: str) -> Harness:
         """This adapter rendering the copy a tier holds, one of TIERS."""
         if tier not in TIERS:
             raise RenderError(f"`{tier}` is no tier a render is written for; use one of {', '.join(TIERS)}")
@@ -246,7 +246,7 @@ class Adapter:
         return pattern.sub(lambda m: table[m.group()], line)
 
 
-def map_file(text: str, adapter: Adapter, path: str) -> str:
+def map_file(text: str, adapter: Harness, path: str) -> str:
     """A file that is no markdown, such as a script, with the adapter's rows for that one file
     mapped through the whole text. Rows for every file never reach it: they map prose, and a
     script's text is code the row was not written against. A file no row names is returned as is."""
@@ -263,7 +263,7 @@ def mapped_text(text: str) -> str:
     return "\n".join(text.split("\n")[: doc.body_line - 1] + [doc.prose])
 
 
-def render(text: str, adapter: Adapter, playbook: bool = True, path: str = "") -> str:
+def render(text: str, adapter: Harness, playbook: bool = True, path: str = "") -> str:
     """The file as the adapter's harness should read it. Raises RenderError on a gap.
 
     A playbook's steps that need a capability the adapter lacks become skip lines. Any other file
@@ -314,7 +314,7 @@ def render(text: str, adapter: Adapter, playbook: bool = True, path: str = "") -
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="adapt", description="Render a playbook as a harness's adapter says it should read.")
+    parser = argparse.ArgumentParser(prog="harness", description="Render a playbook as a harness's adapter says it should read.")
     parser.add_argument("playbook", type=Path)
     parser.add_argument("--adapter", type=Path, required=True, help="an adapter instance, such as library/adapters/claude-code.md")
     parser.add_argument("--without", action="append", default=[], metavar="CAPABILITY", help="render as if the adapter lacked this capability")
@@ -322,13 +322,13 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     unknown = [c for c in args.without if c not in NAMES]
     if unknown:
-        print(f"adapt: `{unknown[0]}` is no capability; use one of {', '.join(NAMES)}", file=sys.stderr)
+        print(f"harness: `{unknown[0]}` is no capability; use one of {', '.join(NAMES)}", file=sys.stderr)
         return 2
     try:
-        adapter = Adapter.read(args.adapter).without(args.without)
+        adapter = Harness.read(args.adapter).without(args.without)
         sys.stdout.write(render(args.playbook.read_text(encoding="utf-8"), adapter, path=args.at))
     except (RenderError, parse.ParseError, OSError) as e:
-        print(f"adapt: {e}", file=sys.stderr)
+        print(f"harness: {e}", file=sys.stderr)
         return 2
     return 0
 

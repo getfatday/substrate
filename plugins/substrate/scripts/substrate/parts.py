@@ -8,13 +8,14 @@
     parts --tested WHERE PATH ...        these texts were tried as they stand. WHERE is the page, or a few words on it
     parts --same WHY PATH ...            what changed since alters no meaning, so the last test stands
 
-Only a test is written down, in `tested.json` beside the manifest, since no file can show it. A text for agents is a
+Only a test is written down, in `tested.json` beside the manifest, since no file can show it. `try` keeps each adapter's
+run there too (systems.py), and that one `check` asks for. A text for agents is a
 file of a kind in TEXT_KINDS or of one that extends it, and that Substrate did not write: what it generates is as good
 as its source, which is where a change goes. Its test stops counting when its words change, or when a rule
 of its type's playbook does. Each paragraph, step or row of a playbook counts as one, so the list names the one that changed. An edit
 alone never brings a text up to date (docs/research/architecture.md).
 
-It fails nothing and `check` does not run it: a new rule flags every text at once, and a person picks which to try
+It fails nothing and `check` does not ask for a text's test: a new rule flags every text at once, and a person picks which to try
 again. It calls no model and cannot tell whether a test was good.
 """
 from __future__ import annotations
@@ -86,23 +87,26 @@ def words(root: Path, path: str, typed: Set[Path]) -> str:
 
 @dataclass
 class Book:
-    """What was tested: a line for each text, and the rules of each playbook those tests were made under."""
+    """What was tested: a line for each text, the rules of each playbook those tests were made under, and a line for the
+    last passing run of each adapter."""
 
     path: Path
     tests: dict[str, dict[str, str]]
     rules: dict[str, dict[str, str]]
+    adapters: dict[str, dict[str, object]]
 
     @classmethod
     def beside(cls, manifest: Path) -> Book:
         path = beside(manifest, "tested.json")
         held = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-        return cls(path, held.get("tests", {}), held.get("rules", {}))
+        return cls(path, held.get("tests", {}), held.get("rules", {}), held.get("adapters", {}))
 
     def save(self) -> None:
         used = {row.get("rules") for row in self.tests.values()}
-        part = lambda rows: ",\n".join(f"    {json.dumps(k)}: {json.dumps(v, ensure_ascii=False)}" for k, v in sorted(rows.items()))
-        kept = {k: v for k, v in self.rules.items() if k in used}
-        self.path.write_text(f'{{\n  "rules": {{\n{part(kept)}\n  }},\n  "tests": {{\n{part(self.tests)}\n  }}\n}}\n', encoding="utf-8")
+        rows = lambda held: ",\n".join(f"    {json.dumps(k)}: {json.dumps(v, ensure_ascii=False)}" for k, v in sorted(held.items()))
+        held = {"adapters": self.adapters, "rules": {k: v for k, v in self.rules.items() if k in used}, "tests": self.tests}
+        parts = [f'  "{name}": {{\n{rows(held[name])}\n  }}' for name in held if held[name]]
+        self.path.write_text("{\n" + ",\n".join(parts) + "\n}\n", encoding="utf-8")
 
 
 @dataclass(frozen=True)

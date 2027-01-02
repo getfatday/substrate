@@ -48,7 +48,7 @@ from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from . import adapt, bind, parse, provenance, validate
+from . import bind, harness, parse, provenance, validate
 from .model import ANY_KIND, BUILTIN_COMMANDS, FieldType, Format, HookKind, Instance, Kind, Manifest, OpPosition, Rule, Subscription, Violation, linked_from, reference
 
 SOURCE = "scripts/substrate/kindskill.py"
@@ -124,9 +124,9 @@ def path(name: str, home: str = HOME) -> str:
     return f"{home}/{skill(name)}/SKILL.md"
 
 
-def targets(manifest: Manifest, names: Sequence[str] | None = None, library: Path | None = None) -> tuple[adapt.Adapter, ...]:
+def targets(manifest: Manifest, names: Sequence[str] | None = None, library: Path | None = None) -> tuple[harness.Harness, ...]:
     """The harnesses a run renders each kind's skill for: the manifest's targets, or, for one run,
-    the adapters `names` names, each `<name>.md` in the folder `library`. Raises adapt.RenderError
+    the adapters `names` names, each `<name>.md` in the folder `library`. Raises harness.RenderError
     for a name no adapter there holds, or a target that does not read."""
     if names is None:
         files = list(manifest.targets)
@@ -134,27 +134,27 @@ def targets(manifest: Manifest, names: Sequence[str] | None = None, library: Pat
         known = sorted(p.stem for p in library.glob("*.md")) if library is not None and library.is_dir() else []
         unknown = [n for n in names if n not in known]
         if unknown:
-            raise adapt.RenderError(f"no adapter is named `{unknown[0]}`; the adapters are {', '.join(f'`{k}`' for k in known) or 'none'}")
+            raise harness.RenderError(f"no adapter is named `{unknown[0]}`; the adapters are {', '.join(f'`{k}`' for k in known) or 'none'}")
         files = [library / f"{n}.md" for n in names]
     out = []
     for file in files:
         try:
-            out.append(adapt.Adapter.read(file))
+            out.append(harness.Harness.read(file))
         except (OSError, parse.ParseError) as e:
-            raise adapt.RenderError(f"the target `{file.name}` does not read: {e}") from None
+            raise harness.RenderError(f"the target `{file.name}` does not read: {e}") from None
     return tuple(out)
 
 
-def homes(adapters: Iterable[adapt.Adapter]) -> tuple[str, ...]:
+def homes(adapters: Iterable[harness.Harness]) -> tuple[str, ...]:
     """The folders that get a copy of each kind's skill: Claude Code's, then each target's `skills`,
-    once each. Raises adapt.RenderError for a target that names none, or names a folder outside the
+    once each. Raises harness.RenderError for a target that names none, or names a folder outside the
     host."""
     out = [HOME]
     for a in adapters:
         folder = PurePosixPath(a.skills) if a.skills else None
         if folder is None or folder.is_absolute() or ".." in folder.parts or folder.as_posix() in ("", "."):
             why = "names no `skills` folder" if folder is None else f"names `{a.skills}`, which is no folder inside the host"
-            raise adapt.RenderError(f"the target `{a.name}` {why}, so no kind's skill can render for {a.harness}; set its `skills`, such as `.cursor/skills`, or drop it from `targets`")
+            raise harness.RenderError(f"the target `{a.name}` {why}, so no kind's skill can render for {a.harness}; set its `skills`, such as `.cursor/skills`, or drop it from `targets`")
         out.append(folder.as_posix())
     return tuple(dict.fromkeys(out))
 
@@ -393,12 +393,12 @@ def _folders(root: Path, manifest: Manifest) -> tuple[tuple[str, ...], list[Viol
     folders, out = [HOME], []
     for file in manifest.targets:
         try:
-            a = adapt.Adapter.read(file)
+            a = harness.Harness.read(file)
         except (OSError, parse.ParseError):
             continue
         try:
             folders += [h for h in homes([a]) if h != HOME]
-        except adapt.RenderError as e:
+        except harness.RenderError as e:
             out.append(Violation(bind.display(file, root), "skills-unset", str(e).split(";")[0], "set `skills` to the folder where the harness reads a project's skills, such as `.cursor/skills`, or drop the adapter from the manifest's `targets`"))
     return tuple(dict.fromkeys(folders)), out
 

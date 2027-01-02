@@ -1,13 +1,80 @@
 ---
 name: adapter
-description: A harness. It says which capabilities the harness has, the skip line for each it lacks, and its name for each library name.
-why: "The library is written in one harness's words, so another harness needs its own word for each, in a table a program can read and check."
-rules: [field-required, field-type, field-unknown, capability-unhandled, name-unmatched]
+description: How Substrate reaches one system. For a harness, where agents live, it holds what the harness can do and its name for each library name. For any other, such as a ticket tracker, it names the program for each thing Substrate may ask.
+why: "Each system has words and limits of its own, so they stand in one file that a program reads and checks, and nothing else has to know them."
+rules: [field-required, field-type, field-unknown, adapter-abilities, adapter-name-taken, capability-unhandled, name-unmatched]
 ---
 
 # Adapter
 
-An adapter is a markdown file that tells Substrate how one harness, such as Claude Code, runs the library. The workflow library is written in Cursor's names, and its own Claude Code doc, `claude-code.md` among the library's harness docs, maps them in prose tables and asks a session to read it first. An adapter holds the same answers as typed tables, so a renderer can apply them where the library names them and a rule can check them. A session that reads the render needs no harness doc.
+An adapter is a markdown file that says how Substrate reaches one system. What it holds depends on the system.
+
+- Any system that holds things, such as the tickets of a tracker, has `## Abilities`: which program to run to list them, to get one and to hear what changed.
+- A harness, such as Claude Code, is the system where agents live. It has `## Capabilities`, from which the workflow library is written in its words.
+
+## A system that holds things
+
+1. Write the typed file, `.substrate/adapters/<name>.md`, and put its programs in the folder beside it, `.substrate/adapters/<name>/`. The name says which system, such as `tickets`.
+2. Save what the system says in the folders under "Saved answers".
+3. Name it in the manifest, with a row at the top of `## Collections`: `| .substrate/adapters/<name>.md | adapter |`. An adapter with no row of its own never runs.
+4. Run `python3 .substrate/substrate try <name>` until nothing fails, and commit what it writes with the adapter.
+
+`check` starts none of its programs. It refuses an adapter whose files are not the ones in the last run that passed.
+
+- `name` is the file's name, and its folder's.
+- `contract: 1` is the form of question and answer below.
+- `keys`, optional, lists the environment variables its programs may read, such as `[TICKETS_TOKEN]`. Write their names here and never a key. A program sees these, `PATH`, `HOME`, the language settings and the usual proxy and certificate settings, and no other variable.
+- `wait`, optional, is the seconds a program has. Left out, it is 30.
+- `## Abilities` has one row per ability: `ability` (`list`, `get` or `changes`), `of`, the types of things it is about with commas between them, `runs`, the command, and `note`, optional. The command runs from the adapter's folder, and no shell reads it. Give no row to an ability the system does not have.
+
+### What a program is asked and what it prints
+
+A program starts once for a question, which is one line of JSON on its standard input:
+
+```
+{"contract": 1, "ability": "list", "types": ["ticket"]}
+{"contract": 1, "ability": "get", "ids": ["T-1", "T-2"]}
+{"contract": 1, "ability": "changes", "since": "<a bookmark>"}
+```
+
+It prints one line of JSON for each thing it found, or for each change, and then one last line that says what the answer is:
+
+```
+{"id": "T-1", "type": "ticket", "state": "open", "version": "7", "changed": "2027-01-02T03:04:05Z", "link": "https://tickets.example/T-1", "text": "The door sticks."}
+{"id": "T-1@7", "type": "edited", "subject": "T-1", "time": "2027-01-02T03:04:05Z"}
+{"said": "all", "next": "<the bookmark to go on from>"}
+```
+
+- A thing needs `id` and `type`. Its `version` is another one each time it changes. What else the system says goes into `extra`.
+- A change needs `id`, `type` and `subject`, the id of the thing. Its `type` is `new`, `edited`, `gone`, or the system's own word for an edit. Its `id` holds the thing's id and version, so a change told twice is known as one. Where the system keeps no word of what is gone, end `changes` with `some`, and say so in `why`.
+- `said` is one of these. All but the first two need a reason in `why`, for a person to act on.
+
+| said | means |
+|---|---|
+| `all` | This is all there is. With no line before it, nothing is there |
+| `not there` | For `get`: the system looked, and has none of them |
+| `some` | A part of it came. `why` says what is missing |
+| `not known` | The system did not answer, or not in a form the program knows. `"again": true` when it may later |
+| `cannot` | The system has no way to tell |
+
+Never print an empty `all` when the system did not answer. Whoever asked would take it that nothing is there.
+
+### Saved answers
+
+In a try, `SUBSTRATE_SAVED` names a folder, each key holds a made-up value, and the program reads in the folder what it would ask the system for. So save what the system itself said, cut short and with nothing private in it. The folder `saved/` beside the programs has one folder for each moment:
+
+| moment | What the system said |
+|---|---|
+| `before` | With three things in it or more |
+| `after` | Later: one of them has another text, one is gone, one is as it was, and one is new |
+| `empty` | When nothing matches |
+| `part` | When only a part of the answer came, such as the first of two pages |
+
+`## Saved` has one row for each thing in each moment: `moment`, `id`, `of`, its type, `text`, what it says, with any spacing, and `note`, for you. Write these from the system and not from the program, since they are what its answers are held to. A moment that never happens gets no folder and a row with no `id`, whose `note` says why. Substrate makes a last moment itself, with nothing in the folder, for a system that does not answer.
+
+## A harness
+
+The workflow library is written in Cursor's names, and its own Claude Code doc, `claude-code.md` among the library's harness docs, maps them in prose tables and asks a session to read it first. A harness's adapter holds the same answers as typed tables, so a renderer can apply them where the library names them and a rule can check them. A session that reads the render needs no harness doc.
 
 - `harness` is the name a skip line gives, such as `Claude Code`.
 - `skills`, optional, is the folder where the harness reads a project's skills, from the project's root: `.claude/skills` for Claude Code, `.cursor/skills` for Cursor and `.agents/skills` for Codex. A host renders each kind's skill there for each adapter its manifest targets (`scripts/substrate/kindskill.py`), and an adapter without it cannot be a host's target.
@@ -15,13 +82,13 @@ An adapter is a markdown file that tells Substrate how one harness, such as Clau
 - `## Capabilities` has one row per capability: `capability`, `has` (`yes` or `no`) and `skip`, the reason a skip line gives when the capability is absent. A row may add columns, such as the evidence for its answer.
 - `## Names` has one row per library text: `library`, the exact text in the library, a name or a whole sentence, and `harness`, the text the harness reads in its place. An empty `harness` removes the text. A row may add `in`, the path in the library of the one file it applies to, where it wins over a row for the same text without one. A row may add `tier`, the one copy of the render it applies to: `plugin`, the copy a plugin ships, or `materialized`, the copy a host holds. There it wins over a row for the same text without one, so each copy can name what registers it, such as an agent a plugin scopes to its own name and one a host registers by its own. A cell holds the exact text, so a name that includes its backticks is written in a double fence, as ``` `` `Task` `` ```. A row may add other columns, such as its evidence.
 
-A manifest names the adapters its playbooks must run under in `targets`, a list of paths beside the manifest, as the Kinds table names kind files. A host's manifest names the same way each harness, beside Claude Code, whose folder gets a copy of each kind's skill. Claude Code's folder always gets one, so a host whose manifest names no target renders `.claude/skills/` alone. A host that targets Codex also gets the workflow library rendered for it, and a router beside those skills.
+A manifest names the harnesses its playbooks must run under in `targets`, a list of paths beside the manifest, as the Kinds table names kind files. A host's manifest names the same way each harness, beside Claude Code, whose folder gets a copy of each kind's skill. Claude Code's folder always gets one, so a host whose manifest names no target renders `.claude/skills/` alone. A host that targets Codex also gets the workflow library rendered for it, and a router beside those skills.
 
 ## Capabilities
 
 A step needs a capability when its head matches the capability's pattern. The head is the bold text the step opens with, or else the first sentence of its first line. The head says what the step does, and the rest says how. "Delegate implementation to a subagent" inside a planning step is a how-detail, so the step still runs without subagents.
 
-Measured on the 22 playbooks of workflow library 0.15.51, heads need subagents in 4 steps, multi-agent-workflows in 2 and scheduled-tasks in 1. The other patterns match no head there. The renderer reads the patterns from `scripts/substrate/adapt.py`, and a contract test fails when this table differs from it.
+Measured on the 22 playbooks of workflow library 0.15.51, heads need subagents in 4 steps, multi-agent-workflows in 2 and scheduled-tasks in 1. The other patterns match no head there. The renderer reads the patterns from `scripts/substrate/harness.py`, and a contract test fails when this table differs from it.
 
 | capability | a step needs it when its head matches | what it covers |
 |---|---|---|
@@ -36,7 +103,7 @@ Measured on the 22 playbooks of workflow library 0.15.51, heads need subagents i
 
 ## Render rules
 
-The same rules hold for every adapter.
+The same rules hold for every harness.
 
 1. A step is a top-level list item of the playbook's body. It runs to the next item or the next unindented line, so its indented lines belong to it. The lead, the closing paragraphs and the reply spec are never steps.
 2. A step that needs a capability the adapter lacks becomes one line, `Skipped in <harness>: <head>. <reason>.`, after the step's own marker, so the numbering holds. The head drops its parentheticals. The reason is the first lacking capability's `skip`. The runner writes that line in its reply and goes on to the next step. It does not stop, ask or retry, as the library's own Claude Code doc says.
@@ -45,6 +112,8 @@ The same rules hold for every adapter.
 5. Rules 3 and 4 apply to every markdown file of the library, whether a kind binds it or not, such as the guide or a skill's reference, but a file `verbatim` names. Every other file, such as a script or a JSON file, is data. A Names row whose `in` names such a file maps its text through the whole file, with only the rows for that one file, because rows for every file are written against prose, not code. The render copies every other such file byte for byte.
 
 ## The rules
+
+`adapter-abilities` fails an adapter that reaches nothing or cannot work: neither table, an ability that is not one of the three, a command that names no program in the adapter's folder, or a value above that does not read. `adapter-name-taken` fails one with the name of another, or of `files` or `git`, which are built in. `adapter-untried` fails one whose files are not those of its last run that passed.
 
 `capability-unhandled` fails an adapter when a step of a playbook beside it needs a capability that the adapter neither has nor says how to skip: no row, a `has` that is neither `yes` nor `no`, or `no` with an empty `skip`. A target adapter that passes renders every step of the host's playbooks, so no run meets a step it cannot read. The renderer refuses what the rule refuses.
 
@@ -58,8 +127,13 @@ The same rules hold for every adapter.
 |---|---|---|---|---|
 | name | string | yes | frontmatter | |
 | description | string | yes | frontmatter | |
-| harness | string | yes | frontmatter | |
+| harness | string | no | frontmatter | |
 | verbatim | list | no | frontmatter | |
 | skills | string | no | frontmatter | |
-| capabilities | record | yes | table | Capabilities |
+| contract | number | no | frontmatter | |
+| keys | list | no | frontmatter | |
+| wait | number | no | frontmatter | |
+| capabilities | record | no | table | Capabilities |
 | names | record | no | table | Names |
+| abilities | record | no | table | Abilities |
+| saved | record | no | table | Saved |

@@ -11,6 +11,7 @@
 `python3 -m scripts.substrate.cli contradiction --portfolio ROOT [...]`                   (contradiction.py)
 `python3 -m scripts.substrate.cli plan next|claim|land|release FILE [...]`                (steps.py)
 `python3 -m scripts.substrate.cli parts [PATH...] [--words | --tested WHERE | --same WHY]`  (parts.py)
+`python3 -m scripts.substrate.cli try NAME [--live]`                                     (try_adapter.py)
 `python3 -m scripts.substrate.cli inherit --marker FILE --portfolio ROOT [...]`           (inherit.py)
 
 `check` prints one line per violation (file, rule id, message, fix hint), then one per note, a
@@ -33,6 +34,8 @@ manifest's target adapters reads it, a folder per target beside the manifest (re
 `plan` says which steps of a plan can start now, and records who holds each and where it landed.
 `parts` shows how the types, skills, playbooks and files fit together, and which texts to try again.
 `parts --words` says what each part is, in nine words (dictionary.py).
+`try` starts an adapter's programs on their saved answers, which no other command does, and writes the run down. `check`
+refuses an adapter with no passing run of its present text, and starts none of its programs (systems.py).
 `guard` reads its folder from CLAUDE_PROJECT_DIR, as Claude Code sets it for a hook, else the current
 folder.
 """
@@ -46,7 +49,7 @@ import traceback
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
-from . import adapt, behind, bind, bring_in, changed, children, contradiction, enrich, githooks, guard, index, inherit, kindskill, parts, provenance, rendered, routes, steps, supersession, validate
+from . import behind, bind, bring_in, changed, children, contradiction, enrich, githooks, guard, harness, index, inherit, kindskill, parts, provenance, rendered, routes, steps, supersession, systems, validate
 from .git import Git, GitError
 from .model import ANY_KIND, BUILTIN, LIBRARY_KINDS, WORKFLOW_KINDS, Instance, Kind, Link, Manifest, Note, Violation
 
@@ -64,6 +67,7 @@ COMMANDS = {
     "bring-in": "make files written without Substrate files of a kind, with their content kept",
     "plan": "say which steps of a plan can start, and record who holds each and where it landed",
     "parts": "show how the types, their skills, playbooks and files fit together, what each part is, and which texts to try again",
+    "try": "hold an adapter to what every adapter must do, on its saved answers, and write down that it did",
     "changed": "show what differs from a commit, and what each difference sets off",
 }
 
@@ -126,7 +130,19 @@ def check(root: Path, manifest_path: Path, paths: tuple[Path, ...] = (), base: s
     picked = [i for i in instances if under(i.path)]
     reported = [v for v in scanned if v.rule_id == "collection-unmatched" or under(v.file)]
     violations = found + unread + reported + unmatched + named + validate.validate(picked + targets, ctx) + index.violations(root, manifest, kinds, instances) + kindskill.violations(root, manifest, kinds) + kindskill.untyped(root, manifest, kinds, instances) + routes.violations(root, manifest, kinds, instances) + rendered.violations(root, manifest, kinds, instances)
+    if reached := systems.typed(kinds, instances):
+        violations += _untried(root, manifest, reached, {v.file for v in violations})
     return Report(tuple(sorted(violations)), tuple(instances), tuple(validate.links(instances, ctx)), manifest, kinds, tuple(sorted(notes)))
+
+
+def _untried(root: Path, manifest: Manifest, reached: list[systems.System], failing: set[str]) -> list[Violation]:
+    """Each adapter with no passing run of its present text, as the file that `try` and `parts` write has it."""
+    try:
+        book = parts.Book.beside(manifest.path)
+    except ValueError as e:  # two branches each wrote a run, and the merge left both
+        file = bind.display(bind.beside(manifest.path, "tested.json"), root)
+        return [Violation(file, "adapter-untried", f"it does not read as JSON: {e}", "keep each line that a merge marked, and take its marks out")]
+    return systems.untried(root, manifest, reached, book.adapters, failing)
 
 
 class NotChecked(Exception):
@@ -237,6 +253,10 @@ def main(argv: list[str] | None = None) -> int:
         return parts.main(argv[1:])
     if argv[:1] == ["changed"]:
         return changed.main(argv[1:])
+    if argv[:1] == ["try"]:
+        from . import try_adapter  # read only here, so that no other command holds what starts an adapter's program
+
+        return try_adapter.main(argv[1:])
     parser = argparse.ArgumentParser(prog="substrate", description="Check a repository's files against their kinds.")
     sub = parser.add_subparsers(dest="command", required=True)
     host = argparse.ArgumentParser(add_help=False)
@@ -413,7 +433,7 @@ def write_render(root: Path, manifest_path: Path) -> int:
     for adapter in targets:
         try:
             files = rendered.tree(root, report.manifest, report.kinds, list(report.instances), adapter)
-        except adapt.RenderError as e:
+        except harness.RenderError as e:
             print(f"substrate: cannot render for {adapter.harness}: {e}", file=sys.stderr)
             return 2
         folder = rendered.path(report.manifest, adapter)

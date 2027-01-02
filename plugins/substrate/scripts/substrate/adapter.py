@@ -1,16 +1,18 @@
-"""The layer between the commands and the places where things live: what a place can be asked, and what it answers.
+"""What a system can be asked and what it answers, so that a command never learns which system answered.
 
-A place is a system that holds things: the files of a folder (files.py), what a repository's commits hold (git.py), and
-whatever else an adapter reaches. A command asks one of these and never learns which place answered:
+A system is anything that holds things: the files of a folder (files.py), what a repository's commits hold (git.py), a
+tracker on the web. An adapter is how Substrate reaches one system, and it has up to three abilities:
 
     list(*types)     the things of those types, and the bookmark `changes` goes on from
     get(*ids)        what each of these says, with an answer for each id
     changes(since)   what changed since a bookmark, and the next bookmark
 
-Nothing found and nothing known look alike and mean opposite things, so each answer says which it is (Said). Nothing is
-there only when the answer is `all` or `not there`. `tests/adapters.py` holds every adapter to this.
+Those two adapters are built in. A repository adds others as files of the type `adapter` (systems.py), whose abilities
+are programs (program.py). A harness is the system where agents live, and its adapter says how it reads the workflow
+library (harness.py).
 
-The name is an adapter's here and a harness's in adapt.py, which renders the workflow library for one.
+Nothing found and nothing known look alike and mean opposite things, so each answer says which it is (Said). Nothing is
+there only when the answer is `all` or `not there`. try_adapter.py holds every adapter to this.
 """
 from __future__ import annotations
 
@@ -19,13 +21,15 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Generic, TypeVar
 
+ABILITIES = ("list", "get", "changes")
+
 
 class Said(enum.Enum):
     ALL = "all"  # this is all there is of what was asked for
     SOME = "some"  # a part of it, and `why` says what is missing
-    NOT_THERE = "not there"  # the place looked, and the thing is not in it
-    CANNOT = "cannot"  # the place has no such ability
-    NOT_KNOWN = "not known"  # the place could not look, and `why` says what stood in the way
+    NOT_THERE = "not there"  # the system looked, and the thing is not in it
+    CANNOT = "cannot"  # the system has no such ability
+    NOT_KNOWN = "not known"  # the system could not look, and `why` says what stood in the way
 
 
 class NoAnswer(Exception):
@@ -34,7 +38,7 @@ class NoAnswer(Exception):
 
 @dataclass(frozen=True)
 class Item:
-    """One thing as its place tells of it. What the place did not tell is empty, and a text it did not tell is None."""
+    """One thing as its system tells of it. What the system did not tell is empty, and a text it did not tell is None."""
 
     id: str
     type: str
@@ -44,7 +48,7 @@ class Item:
     link: str = ""  # where a person opens it
     fields: Mapping[str, object] = field(default_factory=dict)
     text: str | None = None
-    extra: Mapping[str, object] = field(default_factory=dict)  # whatever else the place says
+    extra: Mapping[str, object] = field(default_factory=dict)  # whatever else the system says
 
 
 @dataclass(frozen=True)
@@ -53,7 +57,7 @@ class Event:
 
     id: str
     source: str  # the adapter that told of it
-    type: str  # new, edited, gone, or moved with the id it had in `data["was"]`. Or the place's own word
+    type: str  # new, edited, gone, or moved with the id it had in `data["was"]`. Or the system's own word
     subject: str  # the id of the thing that changed
     time: str = ""  # in UTC
     data: Mapping[str, object] = field(default_factory=dict)
@@ -89,9 +93,13 @@ class Answer(Generic[Found]):
 
 
 class Adapter:
-    """One place. An adapter writes the abilities its place has, and the rest answer `cannot`."""
+    """One system. An adapter writes the abilities its system has, and the rest answer `cannot`."""
 
     name = ""
+
+    def can(self) -> frozenset[str]:
+        """The abilities it has, read from its code so that it cannot claim one it lacks."""
+        return frozenset(a for a in ABILITIES if getattr(type(self), a) is not getattr(Adapter, a))
 
     def list(self, *types: str) -> Answer[Item]:
         return self._cannot("list")

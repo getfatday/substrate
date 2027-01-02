@@ -99,9 +99,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import behind, bind, changed, index, kindskill, parse, provenance, validate
-from .adapt import RenderError
 from .children import child_glob, globs as child_globs
 from .cli import Report, check
+from .harness import RenderError
 from .model import ANY_KIND, BUILTIN, BUILTIN_COMMANDS, LIBRARY_KINDS as SHIPPED_KINDS, Child, Collection, Field, FieldType, Format, Hook, HookKind, Kind, Lifecycle, Manifest, Mode, Phase, Scoped, Section, Source, TEXT_KINDS, WRITER, folder_index, placeholders
 from .provenance import Provenance, StampError, Tier
 
