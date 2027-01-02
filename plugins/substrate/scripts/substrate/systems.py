@@ -29,7 +29,8 @@ CONTRACT = 1  # the form of question and answer that a program speaks (program.p
 WAIT = 30  # the seconds a program has, where its file names none
 TAKEN = ("files", "git")  # the adapters that are built in
 MOMENTS = ("before", "after", "empty", "part")  # a folder of saved answers each
-ENV = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+MEANS = ("done", "given up")  # what a state says to whoever waits for the thing. One that says neither is still going
+ENV = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\??")
 RULES = {"adapter-untried": Rule("An adapter with programs has a passing run of its present text.", "A change to one can turn a system that does not answer into one with nothing in it, and nobody would see it.")}
 
 
@@ -46,6 +47,7 @@ class Thing:
     id: str
     type: str
     text: str | None  # None where nobody wrote down what it says
+    state: str | None = None  # the same
 
 
 @dataclass(frozen=True)
@@ -54,14 +56,21 @@ class System:
     path: str  # its typed file, from the root
     file: Path
     abilities: Mapping[str, Ability]
-    keys: tuple[str, ...] = ()  # the variables its programs may read, by name
+    keys: tuple[str, ...] = ()  # the variables its programs need, by name
+    may: tuple[str, ...] = ()  # those they read where they are set, and can do without
     wait: int = WAIT
     things: Mapping[str, tuple[Thing, ...]] = field(default_factory=dict)  # by moment
     notes: Mapping[str, str] = field(default_factory=dict)  # by moment, why it never happens, where no answers are saved for it
+    links: re.Pattern[str] | None = None  # the links that lead to its things. Group 1 is the thing's id
+    states: Mapping[tuple[str, str], str] = field(default_factory=dict)  # by type and state, one of MEANS
 
     @property
     def folder(self) -> Path:
         return self.file.with_suffix("")
+
+    def id_of(self, link: str) -> str | None:
+        """The id of the thing a link leads to, and None for a link that is another system's."""
+        return m[1] if self.links and (m := self.links.match(link)) else None
 
 
 Wrong = list[tuple[str, str]]  # each thing that is wrong, and how to mend it
@@ -71,7 +80,10 @@ def read(inst: Instance) -> tuple[System, Wrong]:
     """The system a typed file describes, and each thing wrong with what the file says."""
     f, wrong = inst.fields, []
     abilities = _abilities(f.get("abilities"), inst.file.with_suffix(""), wrong)
-    things, notes = _saved(f.get("saved"), {t for a in abilities.values() for t in a.of}, wrong)
+    types = {t for a in abilities.values() for t in a.of}
+    things, notes = _saved(f.get("saved"), types, wrong)
+    states = _states(f.get("states"), types, things, wrong)
+    links = _links(f["links"], abilities, states, wrong) if "links" in f else None
     keys, wait = f.get("keys"), f.get("wait", WAIT)
     keys = tuple(map(str, keys)) if isinstance(keys, list) else ()
     if f.get("abilities"):
@@ -80,10 +92,46 @@ def read(inst: Instance) -> tuple[System, Wrong]:
         if inst.id != inst.file.stem:
             wrong.append((f"`name` is `{inst.id}`, and the file is {inst.file.name}", f"write `name: {inst.file.stem}`, since its folder goes by that name too"))
         if bad := next((n for n, k in enumerate(keys, 1) if not ENV.fullmatch(k)), None):  # not shown, since it may be a key
-            wrong.append((f"number {bad} of its `keys` is no name of an environment variable", "write the name alone, such as TICKETS_TOKEN, and never the key itself"))
+            wrong.append((f"number {bad} of its `keys` is no name of an environment variable", "write the name alone, such as TICKETS_TOKEN, or TICKETS_TOKEN? for one it can do without, and never the key itself"))
         if not isinstance(wait, int) or wait < 1:
             wrong.append((f"`wait` is {wait}", "give the seconds a program has, 1 or more"))
-    return System(inst.id, inst.path, inst.file, abilities, keys, wait, things, notes), wrong
+    return System(inst.id, inst.path, inst.file, abilities, tuple(k for k in keys if k[-1:] != "?"), tuple(k[:-1] for k in keys if k[-1:] == "?"), wait, things, notes, links, states), wrong
+
+
+def _links(pattern: object, abilities: Collection[str], states: Mapping[tuple[str, str], str], wrong: Wrong) -> re.Pattern[str] | None:
+    """The pattern for the links that lead to its things. What follows the part it matches starts with `/`, `?` or `#`, so
+    that the link to number 123 is none to number 12."""
+    try:
+        re.compile(str(pattern))  # first alone, so that an error names a place in what was written
+        found = re.compile(rf"(?:{pattern})(?=[/?#]|\Z)")
+    except re.error as e:
+        wrong.append((f"`links` is no pattern: {e}", "write a regular expression for the whole link, such as `https://tickets\\.example/(T-\\d+)`"))
+        return None
+    if found.groups != 1:
+        wrong.append((f"`links` has {found.groups or 'no'} group{'s' * (found.groups != 1)}", "put one pair of brackets in it, around the thing's id. A pair that only holds words together starts with `(?:`"))
+        return None
+    if "get" not in abilities:
+        wrong.append(("it has `links` and no `get`", "add `get`, which says what a thing that is linked to is"))
+    if "done" not in states.values():
+        wrong.append(("it has `links`, and no state in `## States` means `done`", "add the state in which a thing is done. Without one, whatever waits for a thing waits for good"))
+    return found
+
+
+def _states(table: object, types: Collection[str], things: Mapping[str, tuple[Thing, ...]], wrong: Wrong) -> dict[tuple[str, str], str]:
+    """What each state means to whoever waits. Each was seen once at least, in a saved answer, so that its name is the program's."""
+    out: dict[tuple[str, str], str] = {}
+    seen = {(t.type, t.state) for there in things.values() for t in there}
+    for row in _rows(table, "States", ("of", "state", "means"), wrong):
+        at = row["of"], row["state"]
+        if at[0] not in types:
+            wrong.append((f"the States table has a state of `{at[0]}`, and no ability is of that", "write one of the types an `of` names"))
+        elif row["means"] not in MEANS:
+            wrong.append((f"the States table says `{at[1]}` means `{row['means']}`", f"write {' or '.join(MEANS)}. A state in which a thing is still going needs no row"))
+        elif at not in seen:
+            wrong.append((f"no saved {at[0]} is `{at[1]}`, which the States table names", "save one, and give its row in `## Saved` that `state`, so that a try can tell whether the program says it"))
+        else:
+            out[at] = row["means"]
+    return out
 
 
 def _abilities(table: object, folder: Path, wrong: Wrong) -> dict[str, Ability]:
@@ -133,7 +181,7 @@ def _saved(table: object, types: Collection[str], wrong: Wrong) -> tuple[dict[st
         elif row["of"] not in types:
             wrong.append((f"the Saved table says `{id}` is a `{row['of']}`, and no ability is of that", "write one of the types an `of` names"))
         else:
-            things[moment] += (Thing(id, row["of"], row["text"]),)
+            things[moment] += (Thing(id, row["of"], row["text"], row.get("state") or None),)
     return things, notes
 
 
@@ -182,19 +230,31 @@ def hashes(root: Path, system: System) -> dict[str, str]:
     return {rel: hashlib.sha256(data).hexdigest()[:12] for rel, data in provenance.plain({rel: f.read_bytes() for rel, f in files.items()}).items()}
 
 
+def _edited(root: Path, system: System) -> str:
+    """A file of the system that differs from the last commit, so that a commit answers for the one it changes. Else its typed file."""
+    try:
+        return next(iter(git.words(root, "diff", "--name-only", "--relative", "-z", "HEAD", "--", str(system.file), str(system.folder))), system.path)
+    except git.GitError:
+        return system.path
+
+
 def untried(root: Path, manifest: Manifest, systems: Iterable[System], runs: Mapping[str, Mapping[str, object]], failing: Collection[str] = ()) -> list[Violation]:
     """`adapter-untried` for each system whose last passing run, in `runs` by path, was not of its present text. One whose
-    file is in `failing` has other faults to mend first."""
+    file is in `failing` has other faults to mend first. One that Substrate wrote ran there, so it is let be until an edit."""
     out = []
     for s in systems:
         if s.path in failing:
+            continue
+        if named(manifest, s) and provenance.as_written(s.file):  # one that Substrate ships, which it tried before
             continue
         if not named(manifest, s):
             out.append(Violation(s.path, "adapter-untried", "the manifest has no row of its own for it, so it never runs", f"add the row `| {s.path} | {KIND} |` at the top of `## Collections`"))
             continue
         again = f"run `python3 .substrate/substrate try {s.name}`, and commit what it writes with the adapter"
         then, now = (runs.get(s.path) or {}).get("files"), hashes(root, s)
-        if then is None:
+        if then is None and provenance.ours(s.file):
+            out.append(Violation(_edited(root, s), "adapter-untried", f"`{s.name}` was changed here since Substrate tried it", again))
+        elif then is None:
             out.append(Violation(s.path, "adapter-untried", "nobody has tried it", again))
         elif then != now:
             moved = [rel for rel in {**now, **then} if then.get(rel) != now.get(rel)]

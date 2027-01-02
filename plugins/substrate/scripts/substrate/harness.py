@@ -148,6 +148,11 @@ class Name:
     tier: str = ""  # the one tier the row applies to, one of TIERS; empty for both
 
 
+def names(library: Path) -> list[str]:
+    """Each adapter in a folder that is a harness's. Any other reaches a system that runs no agents (systems.py)."""
+    return sorted(p.stem for p in library.glob("*.md") if parse.read_document(p).table("Capabilities"))
+
+
 @dataclass(frozen=True)
 class Harness:
     name: str

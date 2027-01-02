@@ -2,6 +2,16 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:setup` in a repository that uses Substrate to bring its files up to date.
 
+## 0.24.0
+
+### New
+
+- **A plan can wait for a pull request or an issue.** Put its link on a step's `Depends on:` line, beside the steps it waits for. `python3 .substrate/substrate plan next` shows the step as waiting until the pull request is merged or the issue is closed. When one is closed without that, the plan tells you to change the line.
+- **You ask, and it tells you what may start.** `python3 .substrate/substrate hear` asks about everything your files link to, writes down the answers, and prints what changed and which steps that frees. It runs only when you run it. No other command uses the network.
+- **GitHub works once you name it.** An update puts `.substrate/adapters/github.md` into your repository. Add the row `| .substrate/adapters/github.md | adapter |` at the top of `## Collections` in `.substrate/manifest.md`. It uses `gh` where you are signed in, or a token in `GH_TOKEN`. A public repository needs neither.
+- **A link to something that is not there is found.** When GitHub says that a pull request or an issue does not exist, `check` names the file that links to it. A link nobody asked about, or one in a repository you may not see, fails nothing.
+- **Any other system can do the same.** In your own adapter's file, `links` says which links are its, and `## States` says which states mean done. Put a `?` after a key's name when the program can do without it.
+
 ## 0.23.0
 
 ### New

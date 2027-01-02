@@ -48,6 +48,16 @@ class Next:
     broken: bool = False
 
 
+def told(found: Iterable[Change], after: Iterable[Next]) -> list[str]:
+    """A line for each change, with what it sets off under it, and the count."""
+    found, after = list(found), list(after)
+    lines = []
+    for c in found:
+        lines.append(f"{c.path}: {c.type}, {c.move}" + (f", from {c.was}" if c.was else ""))
+        lines += [f"  {n.why}. Next: {n.do}." for n in after if n.path == c.path]
+    return [*lines, f"{len(found)} changed, {len(after)} to follow up."]
+
+
 @dataclass(frozen=True)
 class State:
     """The repository as it is, or as the index holds it."""
@@ -245,10 +255,5 @@ def main(argv: list[str]) -> int:
     if args.json:
         print(json.dumps({"changes": [asdict(c) for c in found], "next": [asdict(n) for n in after]}, indent=2))
     else:
-        for c in found:
-            print(f"{c.path}: {c.type}, {c.move}" + (f", from {c.was}" if c.was else ""))
-            for n in after:
-                if n.path == c.path:
-                    print(f"  {n.why}. Next: {n.do}.")
-        print(f"{len(found)} changed, {len(after)} to follow up." if found else "Nothing a type holds has changed.")
+        print("\n".join(told(found, after)) if found else "Nothing a type holds has changed.")
     return 1 if any(n.broken for n in after) else 0

@@ -304,7 +304,7 @@ def depends_on(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
         if m[1] in waits:
             yield Violation(inst.path, "depends-on", f"two sections are `## PR {m[1]}`", "give each PR an id of its own")
         if not lines:
-            yield Violation(inst.path, "depends-on", f"PR {m[1]} does not say what it waits for", "add `- [ ] Depends on: <the PR ids it waits for, or trunk>`")
+            yield Violation(inst.path, "depends-on", f"PR {m[1]} does not say what it waits for", "add `- [ ] Depends on: <the PR ids it waits for, a link to what it waits for elsewhere, or trunk>`")
         waits.setdefault(m[1], []).extend(i for line in lines for i in steps.waits(line, known))
     for step, ids in waits.items():
         for i in ids:

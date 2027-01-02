@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import graph, guard, index, kindskill, rendered, routes, systems, validate
+from . import graph, guard, heard, index, kindskill, rendered, routes, systems, validate
 from .bind import display
 from .model import BUILTIN, Rule
 
@@ -61,7 +61,7 @@ def _sentence(text: str) -> str:
 
 def rules() -> dict[str, Rule]:
     """Every rule `check` or the guard reports."""
-    return {**validate.RULES, **validate.STRUCTURAL, **index.RULES, **routes.RULES, **kindskill.RULES, **rendered.RULES, **systems.RULES, **guard.RULES}
+    return {**validate.RULES, **validate.STRUCTURAL, **index.RULES, **routes.RULES, **kindskill.RULES, **rendered.RULES, **systems.RULES, **heard.RULES, **guard.RULES}
 
 
 def _modules(root: Path) -> Iterator[Entry]:
@@ -83,7 +83,7 @@ def entries(root: Path, report) -> list[Entry]:
         *(Entry(name, "type", kind.description, kind.why) for name, kind in sorted(kinds.items())),
         *(Entry(name, "rule", rule.holds, rule.why) for name, rule in rules().items()),
         *(Entry(name, "command", does) for name, does in cli.COMMANDS.items()),
-        *(Entry(t.name, t.type, f"Opens the type {opens[t.says]}: {t.says}" if t.says in opens else t.says, path=path) for path, t in graph.of(root, report).things.items() if t.type != "kind"),
+        *(Entry(t.name, t.type, f"Opens the type {opens[t.says]}: {t.says}" if t.says in opens else t.says or t.heard, path=path) for path, t in graph.of(root, report).things.items() if t.type != "kind"),
         *_modules(root),
     ]
 

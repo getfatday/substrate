@@ -12,6 +12,7 @@
 `python3 -m scripts.substrate.cli plan next|claim|land|release FILE [...]`                (steps.py)
 `python3 -m scripts.substrate.cli parts [PATH...] [--words | --tested WHERE | --same WHY]`  (parts.py)
 `python3 -m scripts.substrate.cli try NAME [--live]`                                     (try_adapter.py)
+`python3 -m scripts.substrate.cli hear [NAME]`                                           (hear.py)
 `python3 -m scripts.substrate.cli inherit --marker FILE --portfolio ROOT [...]`           (inherit.py)
 
 `check` prints one line per violation (file, rule id, message, fix hint), then one per note, a
@@ -34,8 +35,10 @@ manifest's target adapters reads it, a folder per target beside the manifest (re
 `plan` says which steps of a plan can start now, and records who holds each and where it landed.
 `parts` shows how the types, skills, playbooks and files fit together, and which texts to try again.
 `parts --words` says what each part is, in nine words (dictionary.py).
-`try` starts an adapter's programs on their saved answers, which no other command does, and writes the run down. `check`
+`try` starts an adapter's programs on their saved answers, and writes the run down. `check`
 refuses an adapter with no passing run of its present text, and starts none of its programs (systems.py).
+`hear` starts them on the systems themselves, about the things the files link to, and writes down what each said. No other
+command asks: `check`, `parts` and `plan` read that (heard.py).
 `guard` reads its folder from CLAUDE_PROJECT_DIR, as Claude Code sets it for a hook, else the current
 folder.
 """
@@ -44,12 +47,13 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import sys
 import traceback
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
-from . import behind, bind, bring_in, changed, children, contradiction, enrich, githooks, guard, harness, index, inherit, kindskill, parts, provenance, rendered, routes, steps, supersession, systems, validate
+from . import behind, bind, bring_in, changed, children, contradiction, enrich, githooks, guard, harness, heard, index, inherit, kindskill, parts, provenance, rendered, routes, steps, supersession, systems, validate
 from .git import Git, GitError
 from .model import ANY_KIND, BUILTIN, LIBRARY_KINDS, WORKFLOW_KINDS, Instance, Kind, Link, Manifest, Note, Violation
 
@@ -68,6 +72,7 @@ COMMANDS = {
     "plan": "say which steps of a plan can start, and record who holds each and where it landed",
     "parts": "show how the types, their skills, playbooks and files fit together, what each part is, and which texts to try again",
     "try": "hold an adapter to what every adapter must do, on its saved answers, and write down that it did",
+    "hear": "ask the systems the manifest names about the things the files link to, and say what changed there and what that sets off",
     "changed": "show what differs from a commit, and what each difference sets off",
 }
 
@@ -80,6 +85,7 @@ class Report:
     manifest: Manifest | None = None
     kinds: dict[str, Kind] = field(default_factory=dict)
     notes: tuple[Note, ...] = ()
+    heard: heard.Heard | None = None  # what other systems last said, which is read only when somebody looks
 
     def lines(self) -> list[str]:
         """What `check` prints: a line per violation, then a line per note."""
@@ -132,7 +138,9 @@ def check(root: Path, manifest_path: Path, paths: tuple[Path, ...] = (), base: s
     violations = found + unread + reported + unmatched + named + validate.validate(picked + targets, ctx) + index.violations(root, manifest, kinds, instances) + kindskill.violations(root, manifest, kinds) + kindskill.untyped(root, manifest, kinds, instances) + routes.violations(root, manifest, kinds, instances) + rendered.violations(root, manifest, kinds, instances)
     if reached := systems.typed(kinds, instances):
         violations += _untried(root, manifest, reached, {v.file for v in violations})
-    return Report(tuple(sorted(violations)), tuple(instances), tuple(validate.links(instances, ctx)), manifest, kinds, tuple(sorted(notes)))
+    told = heard.of(root, manifest, kinds)
+    violations += [v for v in told.violations(instances) if under(v.file)]
+    return Report(tuple(sorted(violations)), tuple(instances), tuple(validate.links(instances, ctx)), manifest, kinds, tuple(sorted(notes)), told)
 
 
 def _untried(root: Path, manifest: Manifest, reached: list[systems.System], failing: set[str]) -> list[Violation]:
@@ -257,6 +265,10 @@ def main(argv: list[str] | None = None) -> int:
         from . import try_adapter  # read only here, so that no other command holds what starts an adapter's program
 
         return try_adapter.main(argv[1:])
+    if argv[:1] == ["hear"]:
+        from . import hear  # the same
+
+        return hear.main(argv[1:])
     parser = argparse.ArgumentParser(prog="substrate", description="Check a repository's files against their kinds.")
     sub = parser.add_subparsers(dest="command", required=True)
     host = argparse.ArgumentParser(add_help=False)
@@ -388,6 +400,8 @@ def staged(args: argparse.Namespace, manifest: Path) -> Report | None:
         inside = tree / manifest.resolve().relative_to(root)
         if not inside.is_file():
             return None
+        if (said := bind.beside(manifest, "heard")).is_dir():  # git ignores it, so the index does not hold it
+            shutil.copytree(said, bind.beside(inside, "heard"), dirs_exist_ok=True)
         return _linked(tree, inside, check(tree, inside, tuple(tree / p.resolve().relative_to(root) for p in args.paths), args.base), args)
 
 

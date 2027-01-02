@@ -448,11 +448,16 @@ ADAPTER_COLUMNS = {"Capabilities": ("capability", "has", "skip")}
 
 
 def _adapter(substrate: Source, path: Path) -> Artifact:
-    """A harness adapter as a host holds it: its frontmatter, and the columns of its capabilities that
-    `check` reads. Its prose, its names and its evidence stay with the plugin: they cite the
+    """An adapter as a host holds it. One that runs programs goes there whole, with its programs and saved answers, and
+    runs once the host's manifest names it (systems.py). Of a harness's the host gets its frontmatter, and the columns of its
+    capabilities that `check` reads. Its prose, its names and its evidence stay with the plugin: they cite the
     harness's docs and Substrate's research, which a host does not hold."""
     text = _text(path)
     doc = parse.parse_document(text)
+    a = Artifact(substrate, path.relative_to(SUBSTRATE).as_posix(), ADAPTERS_HOME, path.name, Tier.MATERIALIZED)
+    if doc.table("Abilities"):
+        a.files.update(provenance.covered(path))
+        return a
     front = text.split("\n---\n", 1)[0] + "\n---\n"
     reader = (doc.frontmatter or {}).get("harness") or path.stem
     blocks = [front, f"# {reader}", f"The capabilities {reader} has, and the skip line for each it lacks, as Substrate's adapter gives them. A manifest that names this file in `targets` gets each kind's skill in the folder `skills` names."]
@@ -462,7 +467,6 @@ def _adapter(substrate: Source, path: Path) -> Artifact:
             used = [c for c in columns if any(r.get(c) for r in rows)] or list(columns[:3])
             lines = ["| " + " | ".join(used) + " |", "|" + "---|" * len(used), *("| " + " | ".join(parse.cell(r.get(c, "")) for c in used) + " |" for r in rows)]
             blocks += [f"## {heading}", "\n".join(lines)]
-    a = Artifact(substrate, path.relative_to(SUBSTRATE).as_posix(), ADAPTERS_HOME, path.name, Tier.MATERIALIZED)
     a.files[path.name] = ("\n\n".join(b.rstrip("\n") for b in blocks) + "\n").encode()
     return a
 

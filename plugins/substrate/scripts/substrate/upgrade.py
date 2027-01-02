@@ -104,7 +104,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 
-from . import bind, define, kindskill, materialize, migrations, parse, provenance
+from . import bind, define, harness, kindskill, materialize, migrations, parse, provenance
 from .harness import RenderError
 from .materialize import Action, Artifact, MaterializeError, Source, Step
 from .model import SCHEMA_VERSION
@@ -214,7 +214,7 @@ def targets(host: Path, manifest: materialize.Manifest | None, names: tuple[str,
     except RenderError:
         adapters, homes = (), (kindskill.HOME,)
     configured = ("Claude Code", *(a.harness for a in adapters if a.skills and a.skills != kindskill.HOME))
-    known = kindskill.targets(manifest, tuple(p.stem for p in sorted(materialize.ADAPTERS.glob("*.md"))), materialize.ADAPTERS)
+    known = kindskill.targets(manifest, harness.names(materialize.ADAPTERS), materialize.ADAPTERS)
     detected, unconfigured = [], []
     for a in known:
         top = PurePosixPath(a.skills).parts[0] if a.skills else ""

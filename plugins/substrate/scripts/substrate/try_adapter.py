@@ -26,7 +26,7 @@ from datetime import date
 from pathlib import Path
 
 from . import parts, systems
-from .adapter import ABILITIES, Adapter, Answer, Event, Said
+from .adapter import ABILITIES, Adapter, Answer, Event, Said, one_line
 from .bind import beside, display
 from .program import Program
 from .systems import System, Thing
@@ -35,7 +35,7 @@ from .validate import key
 UTC = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 SAVE = {
     "before": "what the system says with three things in it or more",
-    "after": "what it says later, when one of them has another text, one is gone, one is as it was and one is new",
+    "after": "what it says later, when one of them has another text or state, one is gone, one is as it was and one is new",
     "empty": "what it says when nothing matches",
     "part": "what it says when only a part of the answer comes",
 }
@@ -60,6 +60,7 @@ class Bench:
     at: Callable[[str], Adapter]  # raises Skipped for a moment that never comes
     things: Mapping[str, tuple[Thing, ...]]  # what is there in each
     types: Mapping[str, tuple[str, ...]]  # the types each ability is of. What is there of another type must not come along
+    id_of: Callable[[str], str | None] | None = None  # the id of the thing a link leads to, for an adapter that says which links are its own
 
     def there(self, ability: str, moment: str) -> dict[str, Thing]:
         return {t.id: t for t in self.things.get(moment, ()) if t.type in self.types.get(ability, ())}
@@ -182,6 +183,30 @@ def _some(there: Mapping[str, Thing]) -> list[str]:
     if not there:
         raise Skipped("nothing is there to ask for")
     return list(there)[:3]
+
+
+@check("get")
+def each_state_is_the_one_written_down(b: Bench) -> None:
+    there = {moment: [t for t in b.there("get", moment).values() if t.state is not None] for moment in ("before", "after")}
+    if not any(there.values()):
+        raise Skipped("the Saved table gives no states")
+    for moment, things in there.items():
+        answers = b.at(moment).get(*(t.id for t in things)) if things else {}
+        for t in things:
+            told = _is(answers.get(t.id), Said.ALL, do=f"Say what {t.id} says, which is there").found[0].state
+            if told != t.state:
+                raise Fails(f"{moment} the change, it gave {t.id} the state `{told}`", f"The Saved table has `{t.state}`. Mend the one that is wrong")
+
+
+@check("get")
+def a_link_leads_back_to_its_thing(b: Bench) -> None:
+    if b.id_of is None:
+        raise Skipped("its file has no `links`")
+    there = b.there("get", "before")
+    for i, answer in b.at("before").get(*there).items():
+        link = answer.found[0].link if answer.found else ""
+        if b.id_of(link) != i:
+            raise Fails(f"it gave {i} the link `{link}`, which `links` reads as {f'the link to {b.id_of(link)}' if b.id_of(link) else 'no link of its own'}", "Mend the pattern in `links`, or the `link` it tells of")
 
 
 @check("get", live=True)
@@ -327,7 +352,7 @@ def on_saved(system: System) -> Iterator[Bench]:
         return Program(system, folder)
 
     with tempfile.TemporaryDirectory(prefix="substrate-down-") as down:
-        yield Bench(lambda moment: Program(system, Path(down)) if moment == "down" else at(moment), system.things, {name: a.of for name, a in system.abilities.items()})
+        yield Bench(lambda moment: Program(system, Path(down)) if moment == "down" else at(moment), system.things, {name: a.of for name, a in system.abilities.items()}, system.id_of if system.links else None)
 
 
 def on_live(system: System) -> tuple[Bench, Answer]:
@@ -365,9 +390,8 @@ def _told(e: Fails) -> list[str]:
 
 
 def _ended(text: str) -> str:
-    """One line with its full stop. A system's own words may be in it, so no line break or control character is."""
-    line = " ".join(text.split())
-    return "".join(c if c.isprintable() else "?" for c in (line if len(line) <= 400 else line[:400] + " ...")).rstrip(". ") + "."
+    """One line with its full stop. A system's own words may be in it."""
+    return one_line(text).rstrip(". ") + "."
 
 
 def main(argv: list[str]) -> int:
@@ -388,7 +412,7 @@ def main(argv: list[str]) -> int:
     named = {s.path: s for s in systems.typed(report.kinds, report.instances) if systems.named(report.manifest, s)}
     system = next((s for s in named.values() if args.name == s.path or key(s.name) == key(args.name)), None)
     if system is None:
-        print("substrate try: " + _unnamed(root, manifest, report, args.name), file=sys.stderr)
+        print("substrate try: " + unnamed(root, manifest, report, args.name), file=sys.stderr)
         return 2
     record = display(beside(manifest, "tested.json"), root)
     faults = [v for v in report.violations if v.file == record or v.file == system.path and v.rule_id != "adapter-untried"]
@@ -423,7 +447,7 @@ def main(argv: list[str]) -> int:
     return 1 if failed or wrong else 0
 
 
-def _unnamed(root: Path, manifest: Path, report, name: str) -> str:
+def unnamed(root: Path, manifest: Path, report, name: str) -> str:
     """Why there is no such adapter to run, and the row that names it where its file is there."""
     file = next((i.path for i in report.instances if i.fields.get("abilities") and key(i.id) == key(name)), None) or display(manifest.parent / "adapters" / f"{name}.md", root)
     if not (root / file).is_file():

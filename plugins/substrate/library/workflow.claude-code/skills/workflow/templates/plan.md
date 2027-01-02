@@ -19,7 +19,7 @@ Eval: <the link to the preregistration of the eval that gates a PR, which the Ev
 
 ## PR <id>: <subject>
 
-- [ ] Depends on: <the PR ids it waits for, or trunk>
+- [ ] Depends on: <the PR ids it waits for, the link to each thing it waits for outside this plan, or trunk>
 - [ ] Files: <the files it may touch>
 - [ ] Change: <the one change it builds>
 - [ ] Result: <what you see once it lands>

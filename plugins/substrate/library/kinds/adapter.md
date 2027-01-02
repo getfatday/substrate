@@ -23,8 +23,9 @@ An adapter is a markdown file that says how Substrate reaches one system. What i
 
 - `name` is the file's name, and its folder's.
 - `contract: 1` is the form of question and answer below.
-- `keys`, optional, lists the environment variables its programs may read, such as `[TICKETS_TOKEN]`. Write their names here and never a key. A program sees these, `PATH`, `HOME`, the language settings and the usual proxy and certificate settings, and no other variable.
+- `keys`, optional, lists the environment variables its programs may read, such as `[TICKETS_TOKEN]`. Write their names here and never a key. Nothing is asked until each is set, but for a name that ends in `?`, as in `TICKETS_TOKEN?`, which a program gets where it is set and does without where it is not. A program sees these, `PATH`, `HOME`, the language settings and the usual proxy and certificate settings, and no other variable.
 - `wait`, optional, is the seconds a program has. Left out, it is 30.
+- `links`, optional, says which links lead to its things: a regular expression for the whole link, with one pair of brackets around the thing's id, such as `'https://tickets\.example/(T-\d+)'`. It is the only thing that says so. See "Links and waiting".
 - `## Abilities` has one row per ability: `ability` (`list`, `get` or `changes`), `of`, the types of things it is about with commas between them, `runs`, the command, and `note`, optional. The command runs from the adapter's folder, and no shell reads it. Give no row to an ability the system does not have.
 
 ### What a program is asked and what it prints
@@ -46,6 +47,7 @@ It prints one line of JSON for each thing it found, or for each change, and then
 ```
 
 - A thing needs `id` and `type`. Its `version` is another one each time it changes. What else the system says goes into `extra`.
+- When one of several ids has an answer of its own, print `{"id": "T-9", "said": "not there"}` for it, or `{"id": "T-9", "said": "not known", "why": "..."}`. So one that nobody may look at hides nothing about the others.
 - A change needs `id`, `type` and `subject`, the id of the thing. Its `type` is `new`, `edited`, `gone`, or the system's own word for an edit. Its `id` holds the thing's id and version, so a change told twice is known as one. Where the system keeps no word of what is gone, end `changes` with `some`, and say so in `why`.
 - `said` is one of these. All but the first two need a reason in `why`, for a person to act on.
 
@@ -61,16 +63,29 @@ Never print an empty `all` when the system did not answer. Whoever asked would t
 
 ### Saved answers
 
-In a try, `SUBSTRATE_SAVED` names a folder, each key holds a made-up value, and the program reads in the folder what it would ask the system for. So save what the system itself said, cut short and with nothing private in it. The folder `saved/` beside the programs has one folder for each moment:
+In a try, `SUBSTRATE_SAVED` names a folder, each key holds a made-up value, one that ends in `?` is not set, and the program reads in the folder what it would ask the system for. So save what the system itself said, cut short and with nothing private in it. The folder `saved/` beside the programs has one folder for each moment:
 
 | moment | What the system said |
 |---|---|
 | `before` | With three things in it or more |
-| `after` | Later: one of them has another text, one is gone, one is as it was, and one is new |
+| `after` | Later: one of them has another text or state, one is gone, one is as it was, and one is new |
 | `empty` | When nothing matches |
 | `part` | When only a part of the answer came, such as the first of two pages |
 
-`## Saved` has one row for each thing in each moment: `moment`, `id`, `of`, its type, `text`, what it says, with any spacing, and `note`, for you. Write these from the system and not from the program, since they are what its answers are held to. A moment that never happens gets no folder and a row with no `id`, whose `note` says why. Substrate makes a last moment itself, with nothing in the folder, for a system that does not answer.
+`## Saved` has one row for each thing in each moment: `moment`, `id`, `of`, its type, `text`, what it says, with any spacing, `state`, optional, and `note`, for you. Write these from the system and not from the program, since they are what its answers are held to. A moment that never happens gets no folder and a row with no `id`, whose `note` says why. Substrate makes a last moment itself, with nothing in the folder, for a system that does not answer.
+
+### Links and waiting
+
+An adapter with `links` and `get` lets a plan wait for a thing: a step's `Depends on:` line holds the link. `python3 .substrate/substrate hear` asks each such adapter once about every thing the files link to, and keeps what it said in `.substrate/heard/<name>.json`, which git ignores. Every other command reads that.
+
+`## States` has one row for each state that ends a wait: `of`, the type, `state`, the word the program prints, and `means`:
+
+| means | What a step that waits does |
+|---|---|
+| `done` | It may start |
+| `given up` | It waits on, and the plan says that somebody has to look. A pull request closed with no merge is one |
+
+A state in which a thing is still going gets no row. Each state here is the `state` of a thing in `## Saved`, so that a try shows that the program says that word. Print the link where a person opens the thing as its `link`, since a try checks that `links` reads the id back from it.
 
 ## A harness
 
@@ -113,7 +128,7 @@ The same rules hold for every harness.
 
 ## The rules
 
-`adapter-abilities` fails an adapter that reaches nothing or cannot work: neither table, an ability that is not one of the three, a command that names no program in the adapter's folder, or a value above that does not read. `adapter-name-taken` fails one with the name of another, or of `files` or `git`, which are built in. `adapter-untried` fails one whose files are not those of its last run that passed.
+`adapter-abilities` fails an adapter that reaches nothing or cannot work: neither table, an ability that is not one of the three, a command that names no program in the adapter's folder, or a value above that does not read. `adapter-name-taken` fails one with the name of another, or of `files` or `git`, which are built in. `adapter-untried` fails one whose files are not those of its last run that passed. One that Substrate wrote, such as `github`, was tried before it shipped, so it needs a run only after an edit. `link-gone` fails a file that links to what its system said is not there, and no file for a link that nobody has asked about.
 
 `capability-unhandled` fails an adapter when a step of a playbook beside it needs a capability that the adapter neither has nor says how to skip: no row, a `has` that is neither `yes` nor `no`, or `no` with an empty `skip`. A target adapter that passes renders every step of the host's playbooks, so no run meets a step it cannot read. The renderer refuses what the rule refuses.
 
@@ -133,7 +148,9 @@ The same rules hold for every harness.
 | contract | number | no | frontmatter | |
 | keys | list | no | frontmatter | |
 | wait | number | no | frontmatter | |
+| links | string | no | frontmatter | |
 | capabilities | record | no | table | Capabilities |
 | names | record | no | table | Names |
 | abilities | record | no | table | Abilities |
+| states | record | no | table | States |
 | saved | record | no | table | Saved |

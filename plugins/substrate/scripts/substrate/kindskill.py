@@ -131,7 +131,7 @@ def targets(manifest: Manifest, names: Sequence[str] | None = None, library: Pat
     if names is None:
         files = list(manifest.targets)
     else:
-        known = sorted(p.stem for p in library.glob("*.md")) if library is not None and library.is_dir() else []
+        known = harness.names(library) if library is not None and library.is_dir() else []
         unknown = [n for n in names if n not in known]
         if unknown:
             raise harness.RenderError(f"no adapter is named `{unknown[0]}`; the adapters are {', '.join(f'`{k}`' for k in known) or 'none'}")

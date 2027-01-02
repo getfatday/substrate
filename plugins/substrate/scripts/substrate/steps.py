@@ -13,7 +13,9 @@ of the state, so a session that starts cold needs nothing else to go on:
 
 A step is done when every box is checked and nobody holds it, or when it is dropped. `next` says
 which steps can start side by side: each one whose `Depends on:` steps are done, and whose `Files:`
-share nothing with a step that runs or comes before it in the list. The other commands change the
+share nothing with a step that runs or comes before it in the list. A link on a `Depends on:` line is
+waited for too, such as a pull request of another repository. Whether that wait is over is read from
+what `hear` last wrote down (heard.py), and nothing here asks for it. The other commands change the
 file. With `--push`, which works only on the plan's own branch, `plan/<slug>`, they put the file as
 it stands, edits not yet committed included, on the remote as one commit. Nothing here changes until
 the remote has it, so a push that fails leaves nothing to undo. Git refuses the push when another
@@ -27,6 +29,7 @@ import argparse
 import contextlib
 import datetime
 import fnmatch
+import functools
 import os
 import re
 import subprocess
@@ -51,10 +54,14 @@ WAITS = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?(?:\[[ xX]\][ \t]*)?\**Depends on\**
 WAITS_FOR_NONE = frozenset(("trunk", "main", "master", "nothing", "none", "-", "\N{EN DASH}", "\N{EM DASH}"))
 FILES = re.compile(WAITS.pattern.replace("Depends on", "Files"), re.M | re.I)
 BOX = re.compile(r"^[ \t]*[-*+][ \t]+\[([ xX])\][ \t]*(.*(?:\n[ \t]+[^\s*+-].*)*)", re.M)
+LINK = re.compile(r"\[(?P<text>[^\]\n]*)\]\(<?(?P<url>https?://[^\s<>)]+)>?[^)\n]*\)|<?(?P<bare>https?://[^\s<>()\[\]`*\"'|,;]*[^\s<>()\[\]`*\"'|,;.:!?])>?")
+ASIDE = re.compile(r"(?<!\])\((?:[^()]|\([^()]*\))*\)")  # words in brackets, which may hold a link
 MARK = re.compile(r"^(Held by|Left|Landed|Dropped): *(\S.*)$", re.M)
 HELD = re.compile(r"(.+), on `([^`]+)`, since \S+")
 LEFT = re.compile(r"`([^`]+)`")
 RUNS = ("approved", "in-progress")
+RULE = "depends-on"  # a type that lists this rule keeps steps in its files
+Look = Callable[[str], tuple[bool, str]]  # for a link: whether the wait for it is over, and what was last heard of it
 
 
 class Refused(Exception):
@@ -65,13 +72,33 @@ class CannotRun(Exception):
     """The file is no plan, or the repository's hook refused the change."""
 
 
+def unheard(link: str) -> tuple[bool, str]:
+    """What a caller that cannot tell says of a link."""
+    return False, "not checked"
+
+
+def outside(line: str, known: Collection[str]) -> tuple[str, list[str]]:
+    """A `Depends on:` line with the links to things outside the plan taken out, and those links. A link whose text names a
+    PR of the plan, as `[PR 2](https://...)` does, is that PR, and an aside in brackets is waited for by nobody."""
+    links: list[str] = []
+
+    def take(m: re.Match[str]) -> str:
+        if m["text"] and any(i in known for i in waits(m["text"], known)):
+            return m["text"]
+        links.append(m["url"] or m["bare"])
+        return ""
+
+    line = ASIDE.sub(lambda m: LINK.sub("", m[0]), line)
+    return LINK.sub(take, line), list(dict.fromkeys(links))
+
+
 def waits(line: str, known: Collection[str]) -> Iterator[str]:
     """The ids a `Depends on:` line names. A word is one when it is a PR of the plan or follows `PR`. A
     word alone is one too when it looks like an id, with a capital, a digit or a hyphen in it, so that a
     typing error is found. The rest is prose, and so is a list that a phrase begins, such as "the
-    owner's answers to Q1 and Q2". `#26` is a pull request outside the plan."""
+    owner's answers to Q1 and Q2". `#26` is a pull request outside the plan, and a link leads out of it too (outside())."""
     by_case = {i.casefold(): i for i in known}
-    line = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line)
+    line = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", outside(line, known)[0])
     for phrase in re.split(r"[,;\n]", re.sub(r"\([^)]*\)", "", re.sub(r"[`*\"]", "", line))):
         prose = False
         for part in re.split(r"[&+/]|\band\b|\bor\b", phrase.replace("n/a", "none").replace("N/A", "none")):
@@ -101,6 +128,7 @@ class Step:
     marks: dict[str, str]  # Held by, Left, Landed, Dropped
     start: int  # the prose line of its heading
     end: int  # the prose line after its last box, where a mark goes
+    links: tuple[str, ...] = ()  # the things outside the plan that its `Depends on:` line links to
 
     @property
     def unchecked(self) -> list[str]:
@@ -161,11 +189,12 @@ def read(prose: str) -> list[Step]:
             marks={k[1]: k[2].strip() for k in MARK.finditer(text)},
             start=prose.count("\n", 0, m.start()),
             end=prose.count("\n", 0, last) + 1,
+            links=tuple(dict.fromkeys(link for line in WAITS.findall(text) for link in outside(line, known)[1])),
         ))
     return found
 
 
-def order(steps: list[Step]) -> dict[str, tuple[str, str]]:
+def order(steps: list[Step], look: Look = unheard) -> dict[str, tuple[str, str]]:
     """What each step is, and why: `done`, `dropped`, `running`, `ready` or `waiting`."""
     settled = {s.id for s in steps if s.settled}
     known = {s.id for s in steps}
@@ -173,19 +202,21 @@ def order(steps: list[Step]) -> dict[str, tuple[str, str]]:
     busy = [s for s in steps if "Held by" in s.marks and not s.settled]
     for s in steps:
         first = [i for i in s.waits if i in known and i not in settled]
+        heard = [] if s.settled or "Held by" in s.marks else [(link, *look(link)) for link in s.links]
+        still = [", ".join(first)] * bool(first) + [f"{link}: {says}" for link, over, says in heard if not over]
         if s.settled:
             out[s.id] = ("dropped", s.marks["Dropped"]) if "Dropped" in s.marks else ("done", s.marks.get("Landed", "no `Landed:` line"))
         elif "Held by" in s.marks:
             out[s.id] = ("running", s.marks["Held by"] + ("" if s.unchecked else ", and every box is checked"))
         elif not s.says:
             out[s.id] = ("waiting", "its `Depends on:` line does not say for what")
-        elif first:
-            out[s.id] = ("waiting", f"for {', '.join(first)}")
+        elif still:
+            out[s.id] = ("waiting", f"for {'; '.join(still)}")
         elif clash := next(((b, path) for b in busy if (path := shared(s, b))), None):
             out[s.id] = ("waiting", f"for {clash[0].id}, which touches {clash[1]} too")
         else:
             busy.append(s)
-            out[s.id] = ("ready", ". ".join(_notes(s, known)))
+            out[s.id] = ("ready", ". ".join([*_notes(s, known), *(f"{link}: {says}" for link, _, says in heard)]))
     return out
 
 
@@ -193,7 +224,7 @@ def _notes(s: Step, known: Collection[str]) -> Iterator[str]:
     """What a person or an agent must read before the step starts, since no rule can settle it."""
     if "Left" in s.marks:
         yield f"go on from {s.marks['Left']}"
-    rest = re.sub(r"[\w.-]+", lambda w: "" if w[0] in known or w[0].casefold().strip(".-") in {*WAITS_FOR_NONE, "", "pr", "prs", "and"} else w[0], s.says)
+    rest = re.sub(r"[\w.-]+", lambda w: "" if w[0] in known or w[0].casefold().strip(".-") in {*WAITS_FOR_NONE, "", "pr", "prs", "and"} else w[0], outside(s.says, known)[0])
     if re.search(r"\w", rest):
         yield f"first see to: {s.says}"
     if not s.files:
@@ -246,11 +277,11 @@ class Plan:
         return self
 
 
-def claim(text: str, id: str, who: str, branch: str | None, today: str) -> str:
+def claim(text: str, id: str, who: str, branch: str | None, today: str, look: Look = unheard) -> str:
     plan = Plan(text)
     plan.runs()
     step = plan.step(id)
-    state, why = order(plan.steps)[id]
+    state, why = order(plan.steps, look)[id]
     if state == "running" and (held := HELD.fullmatch(step.marks["Held by"])) and held[1] == who and branch in (None, held[2]):
         return text
     if state != "ready":
@@ -286,11 +317,16 @@ def release(text: str, id: str, why: str) -> str:
     return plan.marked(step, "Left", f"{f'`{held[2]}`' if held else step.marks['Held by']}, {' '.join(why.split())}")
 
 
-def report(text: str) -> list[str]:
+def rows(steps: list[Step], states: dict[str, tuple[str, str]]) -> list[str]:
+    """A line for each step: what it is, and why."""
+    return [f"{states[s.id][0]:<8} {s.id}  {s.subject}" + (f"  ({states[s.id][1]})" if states[s.id][1] else "") for s in steps]
+
+
+def report(text: str, look: Look = unheard) -> list[str]:
     """What `next` prints: a line for each step, then the count and what to do."""
     plan = Plan(text)
-    states = order(plan.steps)
-    lines = [f"{states[s.id][0]:<8} {s.id}  {s.subject}" + (f"  ({states[s.id][1]})" if states[s.id][1] else "") for s in plan.steps]
+    states = order(plan.steps, look)
+    lines = rows(plan.steps, states)
     count = {state: [i for i, (at, _) in states.items() if at == state] for state in ("done", "dropped", "running", "ready", "waiting")}
     lines.append(f"{len(plan.steps)} steps: " + ", ".join(f"{len(ids)} {state}" for state, ids in count.items() if ids))
     if not (count["running"] or count["ready"] or count["waiting"]):
@@ -301,9 +337,22 @@ def report(text: str) -> list[str]:
         lines.append(f"Start now, side by side: {', '.join(count['ready'])}.")
     elif count["running"]:
         lines.append(f"Start nothing until one of these lands: {', '.join(count['running'])}.")
-    else:
+    elif not any(s.links for s in plan.steps if states[s.id][0] == "waiting"):
         lines.append("Nothing can start: the steps wait for each other, or do not say for what. `check --as plan` names them.")
+    if any(s.links for s in plan.steps if states[s.id][0] == "waiting"):
+        lines.append("To ask again about what is outside the plan, run `python3 .substrate/substrate hear`.")
     return lines
+
+
+def _looks(file: Path) -> Look:
+    """What was last heard of a link in this plan. The repository's adapters are read only once a step has one."""
+    @functools.cache
+    def near():
+        from . import heard  # it reads the manifest, whose rules read this module
+
+        return heard.near(file)
+
+    return lambda link: near().look(link)
 
 
 def _checked(repo: Path, index: str) -> None:
@@ -458,15 +507,16 @@ def main(argv: list[str]) -> int:
         if not args.file.is_file():
             raise CannotRun("it is not a file")
         file = args.file.resolve()  # a link to a plan is not the plan
+        look = _looks(file)
         if args.action == "next":
             text = _read(file).replace("\r\n", "\n")
-            print("\n".join(report(text)))
+            print("\n".join(report(text, look)))
             if branch := newer(file, text):
                 print(f"This copy is not the one that runs: run `git switch {branch}` and `git pull`, then ask again.")
             return 0
         if args.action == "claim":
             today = datetime.date.today().isoformat()
-            change = lambda text: claim(text, args.step, args.by.strip(), args.branch, today)  # noqa: E731
+            change = lambda text: claim(text, args.step, args.by.strip(), args.branch, today, look)  # noqa: E731
         elif args.action == "land":
             at = _landing(file.parent, args.at)
             change = lambda text: land(text, args.step, at)  # noqa: E731

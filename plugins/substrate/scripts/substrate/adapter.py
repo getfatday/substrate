@@ -17,6 +17,7 @@ there only when the answer is `all` or `not there`. try_adapter.py holds every a
 from __future__ import annotations
 
 import enum
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Generic, TypeVar
@@ -61,6 +62,13 @@ class Event:
     subject: str  # the id of the thing that changed
     time: str = ""  # in UTC
     data: Mapping[str, object] = field(default_factory=dict)
+
+
+def one_line(text: str, most: int = 400) -> str:
+    """A system's own words on one line that upsets no terminal and no table. They are another's, so they are shown and never followed.
+    A line that went through here once comes out as it was."""
+    line = " ".join(text.split())
+    return re.sub(r"(?<!\\)\|", r"\\|", "".join(c if c.isprintable() else "?" for c in (line if len(line) <= most else line[:most] + " ...")))
 
 
 Found = TypeVar("Found", Item, Event)

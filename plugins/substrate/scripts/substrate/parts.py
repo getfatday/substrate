@@ -2,7 +2,8 @@
 
     parts                                each type, the words that open it, its skill, the playbook its steps come from,
                                          its files, and each text for agents whose last test no longer counts
-    parts NAME ...                       one thing, by its name or path: what it points at and what points at it (graph.py)
+    parts NAME ...                       one thing, by its name, path or link: what it points at and what points at it
+                                         (graph.py), and of a plan, what each step is now
     parts --words [NAME ...]             the nine words, then what each part is, a line each (dictionary.py)
     parts --json                         every thing and every link, as data
     parts --tested WHERE PATH ...        these texts were tried as they stand. WHERE is the page, or a few words on it
@@ -30,7 +31,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path, PurePosixPath
 
-from . import dictionary, graph, kindskill, provenance, validate
+from . import dictionary, graph, kindskill, provenance, steps, validate
 from .bind import beside, display
 from .model import WRITER, Instance, Kind, Manifest, reference
 
@@ -166,6 +167,13 @@ def lines(found: Iterable[Part], held: Mapping[str, Text], book: Book) -> list[s
     return [*out, f"{counted} texts for agents. {counted - late - never} tested as they stand, {late} behind, {never} with no test on record."]
 
 
+def _steps(report, path: str) -> list[str]:
+    """The steps of a plan and what each is now, with what was last heard of what it waits for elsewhere."""
+    i = next((i for i in report.instances if i.path == path), None)
+    plan = steps.read(i.prose) if i and i.kind in report.kinds and steps.RULE in report.kinds[i.kind].rules else []
+    return ["  steps:", *(f"    {row}" for row in steps.rows(plan, steps.order(plan, report.heard.look)))] if plan else []
+
+
 def main(argv: list[str]) -> int:
     from . import cli  # cli runs this module, so it is read only here
 
@@ -224,7 +232,7 @@ def main(argv: list[str]) -> int:
             return 2
         for t in things:
             kind = next((p for p in found if t.type == "kind" and p.kind.name == t.name), None)
-            print("\n".join(graph.lines(whole, t) + (lines([kind], held, book)[1:-1] if kind else [])))
+            print("\n".join(graph.lines(whole, t) + (lines([kind], held, book)[1:-1] if kind else []) + _steps(report, t.path)))
             if t.path in held:
                 why = behind(held[t.path], book)
                 print("\n".join(["  no test on record"] if why is None else ["  try it again:", *(f"    {w}" for w in why)] if why else ["  tested as it stands"]))

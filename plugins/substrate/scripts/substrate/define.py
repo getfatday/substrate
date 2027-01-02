@@ -645,7 +645,7 @@ def _limits(k: Kind) -> list[str]:
     if "section-order" in k.rules:
         out.append("Keep the sections in the order the table lists them.")
     if "depends-on" in k.rules:
-        out.append("Give each `## PR <id>` section a `Depends on:` line, with `trunk` when it waits for none. Name only PRs that have a `## PR <id>` section, and let no PR wait for itself through others.")
+        out.append("Give each `## PR <id>` section a `Depends on:` line, with `trunk` when it waits for none. Name only PRs that have a `## PR <id>` section, and let no PR wait for itself through others. When one waits for something outside the plan, such as a pull request in another repository, put the link to it there.")
     if k.lines_max is not None:
         out.append(f"Keep the body to {k.lines_max} lines; move a long part to a file it links to.")
     return out

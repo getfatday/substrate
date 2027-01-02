@@ -1,7 +1,8 @@
 """The things of a repository and the links between them, worked out from its files each time it is asked.
 
 Thing and link mean what `dictionary.WORDS` says. The things read here are those with a file: each file of a type, each
-type, and each text of the workflow library a repository holds. A link's `field` says how one points at another: a field
+type, and each text of the workflow library a repository holds. What a file links to in a system the manifest names an
+adapter for is one too, as that system last told of it (heard.py), and its path is the link. A link's `field` says how one points at another: a field
 of its type (`supersedes`), what its type declares (`extends`, `links to`, `runs`), or `names` for a mention in its
 text. A mention is a file link, a path, a name in code or in bold, a `/command`, or a playbook's title inside a
 sentence. Fenced code is an example and is not read.
@@ -22,6 +23,7 @@ from pathlib import Path, PurePosixPath
 
 from . import index, parse, validate
 from .bind import display
+from .heard import Heard
 from .model import BUILTIN, Instance, Kind, Link, Manifest, reference
 
 NAMES = "names"
@@ -49,6 +51,7 @@ class Thing:
     type: str
     says: str  # what it says it is (_says)
     state: str  # the value of its life cycle's field, or empty
+    heard: str = ""  # of a thing in another system: what was last heard of it, and when (heard.py)
 
     @property
     def called(self) -> tuple[str, ...]:
@@ -73,7 +76,7 @@ class Graph:
         return [x for x in self.dangling if x.target == tail or ("/" + path).endswith("/" + re.sub(r"^(?:\.{1,2}/)+", "", x.target))]
 
     def json(self) -> dict[str, object]:
-        return {"things": [asdict(t) for t in self.things.values()], **{k: [asdict(x) for x in getattr(self, k)] for k in ("links", "dangling")}}
+        return {"things": [{k: v for k, v in asdict(t).items() if v or k != "heard"} for t in self.things.values()], **{k: [asdict(x) for x in getattr(self, k)] for k in ("links", "dangling")}}
 
 
 def _says(name: str, frontmatter: Mapping[str, object], prose: str) -> str:
@@ -162,7 +165,7 @@ def still_named(root: Path, graph: Graph, gone: Thing) -> list[str]:
     return [t.path for t in graph.things.values() if t.path.endswith(".md") and t.type != "adapter" and any(at == gone.path for at, _ in _mentions(root, t, names, {}, _titles([gone])))]
 
 
-def build(root: Path, manifest: Manifest, kinds: Mapping[str, Kind], instances: Iterable[Instance], ctx: validate.Context) -> Graph:
+def build(root: Path, manifest: Manifest, kinds: Mapping[str, Kind], instances: Iterable[Instance], ctx: validate.Context, heard: Heard | None = None) -> Graph:
     instances = list(instances)
     things: dict[str, Thing] = {}
     for t in _things(root, manifest, kinds, instances):
@@ -184,13 +187,17 @@ def build(root: Path, manifest: Manifest, kinds: Mapping[str, Kind], instances: 
                     links.setdefault(Link(t.path, NAMES, target))
             elif sure and not (root / target).exists():
                 dangling.setdefault(Link(t.path, NAMES, target))
+    for path, it in heard.linked(instances) if heard else ():
+        t = it.told
+        things.setdefault(it.link, Thing(it.link, it.id, t.type or "link", f'"{t.title}"' if t.title else "", "not there" if t.gone else t.state or "not checked" * (not t.at), it.says()))
+        links.setdefault(Link(path, NAMES, it.link))
     return Graph(things, tuple(links), tuple(dangling))
 
 
 def of(root: Path, report) -> Graph:
     """The graph of a repository `check` has read (cli.Report)."""
     ctx = validate.Context.of({**BUILTIN, **report.kinds}, report.instances, report.manifest.discriminator)
-    return build(root, report.manifest, report.kinds, report.instances, ctx)
+    return build(root, report.manifest, report.kinds, report.instances, ctx, report.heard)
 
 
 def lines(graph: Graph, thing: Thing) -> list[str]:
@@ -201,7 +208,7 @@ def lines(graph: Graph, thing: Thing) -> list[str]:
             out.setdefault(how, []).append(path)
         return out
 
-    out = [f"{thing.path}: {thing.type}" + (f", {thing.state}" if thing.state else ""), *([f"  says: {thing.says}"] if thing.says else [])]
+    out = [f"{thing.path}: {thing.type}" + (f", {thing.state}" if thing.state else ""), *([f"  says: {thing.says}"] if thing.says else []), *([f"  {thing.heard}"] if thing.heard else [])]
     for how, paths in grouped((x.field, x.target) for x in graph.links if x.source == thing.path).items():
         out += [f"  {how}:", *(f"    {p}" for p in paths)]
     for how, paths in grouped((x.field, x.source) for x in graph.links if x.target == thing.path).items():

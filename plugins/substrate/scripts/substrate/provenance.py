@@ -8,8 +8,8 @@ of the text, and the copy reads as edited instead of losing where it came from.
     # substrate-provenance {"factory": "substrate", "factory-version": "0.1.0", ...}         (.py, .yml, pre-commit)
 
 It covers one artifact: a single file, or a folder whose entry file carries the stamp for every
-file in it (covered()). A folder's entry is a skill bundle's SKILL.md, or the routing table at the
-root of a rendered library (rendered.py). The other files of a folder are copied byte for byte,
+file in it (covered()). A folder's entry is a skill bundle's SKILL.md, the routing table at the
+root of a rendered library (rendered.py), or an adapter's typed file, beside its folder. The other files of a folder are copied byte for byte,
 because a stamp would change what they mean (expected outputs, JSON, data, a license).
 
     factory          the plugin the source comes from, as its plugin.json names it
@@ -61,6 +61,7 @@ KEYS = ("factory", "factory-version", "source", "tier", "generated-at", "source-
 BUNDLE = "SKILL.md"  # a bundle's entry file: its stamp covers its whole folder
 LIBRARY = "routes.md"  # a rendered library's entry, its routing table: its stamp covers the library's folder
 FOLDERS = (BUNDLE, LIBRARY)  # the entries whose stamp covers their folder
+ADAPTERS = "adapters"  # the folder whose typed files cover the folder beside each, where its programs are (systems.py)
 MARKER = "substrate-provenance"
 # The comment that holds a stamp, per file suffix, or per name for a file without one: (opening,
 # closing). A git hook has no suffix, and git runs it by name.
@@ -264,6 +265,11 @@ def ours(path: Path) -> bool:
     return found is not None and found.factory == "substrate" and found.tier is not Tier.DETACHED
 
 
+def as_written(entry: Path) -> bool:
+    """Whether Substrate wrote the file, and it and each file it covers are still as Substrate wrote them."""
+    return ours(entry) and pristine(covered(entry), peek(entry).source_hash)
+
+
 def wrote(root: Path, rel: str) -> bool:
     """Whether Substrate wrote the file at `rel` under the root, on its own or in a skill's folder, which its SKILL.md stamps."""
     return ours(root / rel) or any(ours(root / folder / "SKILL.md") for folder in PurePosixPath(rel).parents)
@@ -295,13 +301,13 @@ def covered(entry: Path, read: Callable[[Path], bytes] = Path.read_bytes) -> dic
     """The files a stamped entry covers on disk, keyed by their path inside the artifact, the entry
     without its stamp: what its source-hash was taken over when the factory wrote them.
 
-    A folder's entry (FOLDERS) covers every file in its folder but compiled caches. Any other entry
-    covers itself. `read` gives a file's bytes, so a caller can judge files it has yet to write.
+    A folder's entry (FOLDERS) covers every file in its folder but compiled caches, and a file in
+    ADAPTERS covers the folder of its name beside it the same way. Any other entry covers itself.
+    `read` gives a file's bytes, so a caller can judge files it has yet to write.
     """
-    if entry.name in FOLDERS:
-        files = {p.relative_to(entry.parent).as_posix(): p for p in sorted(entry.parent.rglob("*")) if p.is_file() and "__pycache__" not in p.relative_to(entry.parent).parts}
-    else:
-        files = {entry.name: entry}
+    folder = entry.parent if entry.name in FOLDERS else entry.with_suffix("") if entry.parent.name == ADAPTERS else None
+    held = sorted(folder.rglob("*")) if folder else []
+    files = {entry.name: entry} | {p.relative_to(entry.parent).as_posix(): p for p in held if p.is_file() and "__pycache__" not in p.relative_to(entry.parent).parts}
     out = {rel: read(path) for rel, path in files.items()}
     out[entry.name] = split(out[entry.name].decode("utf-8"), entry)[0].encode()
     return out

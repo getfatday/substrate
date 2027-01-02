@@ -6,7 +6,8 @@ exit code, no output, or a last line that never comes, is an answer of `not know
 nobody takes a broken program for a system with nothing in it.
 
 A program gets PATH, HOME, the language settings, how this machine reaches the network, and the keys its typed file
-names. In a try on saved answers it is not told how to reach the network. It may print CAP bytes and run for
+names, with those it can do without where they are set. In a try on saved answers it gets made-up keys, and is not told
+how to reach the network. It may print CAP bytes and run for
 `wait` seconds. Past either, it stops, and so does all it started. What it says is data, and nothing here acts on it.
 """
 from __future__ import annotations
@@ -31,6 +32,8 @@ GIVEN = ("PATH", "HOME", "LANG", "LANGUAGE")  # and each LC_ variable
 WAY_OUT = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS")  # how this machine reaches the network, in capitals or not
 SAVED = "SUBSTRATE_SAVED"  # in a try, the folder of saved answers to read in place of the system
 LAST = {"said": "str", "why": "str", "again": "bool", "next": "str"}  # what the last line holds
+OWN = {"id": "str", "said": "str", "why": "str", "again": "bool"}  # what a line holds that answers for one id of several
+OWN_SAID = (Said.NOT_THERE.value, Said.NOT_KNOWN.value)
 SORTS = {"str": (str, "a text"), "str | None": ((str, type(None)), "a text"), "bool": (bool, "true or false"), "Mapping[str, object]": (dict, "an object")}
 START = {
     FileNotFoundError: "This machine has no such program, or lacks the one its first line names",
@@ -60,13 +63,13 @@ class Program(Adapter):
         other = next((t for t in types if t not in known), None)
         if other is not None:
             return Answer(Said.CANNOT, why=f"{self.name} lists {', '.join(known)}, and no `{other}`")
-        return self._ask("list", Item, types=types)
+        return self._ask("list", Item, types=types)[0]
 
     def get(self, *ids: str) -> dict[str, Answer[Item]]:
         if not ids:
             return {}
-        answer = self._ask("get", Item, ids=ids)
-        found = {x.id: Answer(Said.ALL, (x,)) for x in answer.found}
+        answer, own = self._ask("get", Item, ids=ids)
+        found = own | {x.id: Answer(Said.ALL, (x,)) for x in answer.found}
         rest = answer
         if answer.said is Said.ALL:
             rest = Answer(Said.NOT_THERE)
@@ -75,27 +78,30 @@ class Program(Adapter):
         return {i: found.get(i, rest) for i in ids}
 
     def changes(self, since: str) -> Answer[Event]:
-        return self._ask("changes", Event, since=since)
+        return self._ask("changes", Event, since=since)[0]
 
-    def _ask(self, ability: str, form: type[Found], **about: object) -> Answer[Found]:
+    def _ask(self, ability: str, form: type[Found], **about: object) -> tuple[Answer[Found], dict[str, Answer[Found]]]:
+        """The answer to a question, and the answer that is an id's own where a program gave it one."""
         if ability not in self.can():
-            return self._cannot(ability)
+            return self._cannot(ability), {}
         runs = self.system.abilities[ability].runs
         out = {} if self.saved else {k: v for k, v in os.environ.items() if k.upper() in WAY_OUT}
         keys = {k: os.environ.get(k, "") if self.saved is None else f"made-up-{k}" for k in self.system.keys}
-        secret = keys | {k: v for k, v in out.items() if "@" in v}  # a proxy's address may hold a password
+        may = {} if self.saved else {k: os.environ[k] for k in self.system.may if os.environ.get(k)}
+        secret = keys | may | {k: v for k, v in out.items() if "@" in v}  # a proxy's address may hold a password
         try:
             if unset := [k for k, value in keys.items() if not value]:
                 raise Broken(f"{' and '.join(unset)} {'is' if len(unset) == 1 else 'are'} not set here. Set what {self.name} needs, then ask again")
-            found, last = _read(self._run(runs, {"contract": CONTRACT, "ability": ability, **about}, out | keys), form, ability)
-            if stranger := next((x.id for x in found if ability == "get" and x.id not in about["ids"]), None):
+            found, own, last = _read(self._run(runs, {"contract": CONTRACT, "ability": ability, **about}, out | keys | may), form, ability)
+            if stranger := next((i for i in (*(x.id for x in found), *own) if ability == "get" and i not in about["ids"]), None):
                 raise Broken(f"it told of `{stranger}`, which nobody asked for")
         except Broken as e:
-            return Answer(Said.NOT_KNOWN, why=_hidden(f"`{' '.join(runs)}`: {e}", secret), again=e.again)
+            return Answer(Said.NOT_KNOWN, why=_hidden(f"`{' '.join(runs)}`: {e}", secret), again=e.again), {}
         said, whole = last["said"], last["said"] in (Said.ALL, Said.SOME)
         if form is Event:
             found = [replace(x, source=self.name) for x in found]
-        return Answer(said, tuple(found) if whole else (), _hidden(last["why"], secret), last["again"], last["next"] if whole else "")
+        return (Answer(said, tuple(found) if whole else (), _hidden(last["why"], secret), last["again"], last["next"] if whole else ""),
+                {i: replace(a, why=_hidden(a.why, secret)) for i, a in own.items()})
 
     def _run(self, runs: tuple[str, ...], question: Mapping[str, object], given: Mapping[str, str]) -> bytes:
         """What a program prints. Raises Broken for one that does not start, end in time, or end well."""
@@ -155,8 +161,8 @@ def _hidden(text: str, keys: Mapping[str, str]) -> str:
     return text
 
 
-def _read(printed: bytes, form: type[Found], ability: str) -> tuple[list[Found], dict[str, object]]:
-    """The records a program printed, and its last line. Raises Broken for anything else."""
+def _read(printed: bytes, form: type[Found], ability: str) -> tuple[list[Found], dict[str, Answer[Found]], dict[str, object]]:
+    """The records a program printed, each answer that is one id's own, and its last line. Raises Broken for anything else."""
     try:
         lines = [(n, line) for n, line in enumerate(printed.decode("utf-8").split("\n"), 1) if line.strip()]
     except UnicodeDecodeError as e:
@@ -167,6 +173,7 @@ def _read(printed: bytes, form: type[Found], ability: str) -> tuple[list[Found],
     needs = [f.name for f in fields(form) if f.default is MISSING and f.default_factory is MISSING and f.name != "source"]
     what = "event" if form is Event else "thing"
     found: list[Found] = []
+    own: dict[str, Answer[Found]] = {}
     last = None
     for n, line in lines:
         try:
@@ -178,6 +185,12 @@ def _read(printed: bytes, form: type[Found], ability: str) -> tuple[list[Found],
             raise Broken(f"line {n} of what it printed {'breaks off' if cut else 'is no JSON object'}: {line[:80]}")
         if last:
             raise Broken(f"it printed line {n} after the one that holds `said`, which comes last")
+        if ability == "get" and "said" in row and "id" in row:
+            _fit(row, OWN, n, "the answer about one id")
+            if row["said"] not in OWN_SAID or row["said"] == Said.NOT_KNOWN.value and not row.get("why"):
+                raise Broken(f"line {n} says `{row['said']}` of `{row['id']}`. Of one id it can say `not there`, or `not known` and why")
+            own[row["id"]] = Answer(Said(row["said"]), why=row.get("why", ""), again=row.get("again", False))
+            continue
         if "said" in row:
             _fit(row, LAST, n, "the last line")
             last = {"why": "", "again": False, "next": "", **row}
@@ -187,7 +200,7 @@ def _read(printed: bytes, form: type[Found], ability: str) -> tuple[list[Found],
             raise Broken(f"line {n} has no `{lacks}`, which each {what} needs")
         found.append(form(**row, **({"source": ""} if form is Event else {})))
     if last is None:
-        raise Broken(f"it stopped after {len(found)} line{'s' * (len(found) > 1)} with no last line that holds `said`, so more may be missing")
+        raise Broken(f"it stopped after {len(lines)} line{'s' * (len(lines) > 1)} with no last line that holds `said`, so more may be missing")
     sayings = {s.value: s for s in Said if s is not Said.NOT_THERE or ability == "get"}
     if last["said"] not in sayings:
         raise Broken(f"its last line says `{last['said']}`. For `{ability}` it can say {', '.join(sayings)}")
@@ -196,7 +209,7 @@ def _read(printed: bytes, form: type[Found], ability: str) -> tuple[list[Found],
         raise Broken(f"it said `{last['said'].value}` and not why")
     if found and last["said"] is Said.NOT_THERE:
         raise Broken(f"it told of `{found[0].id}`, and then said `not there`")
-    return found, last
+    return found, own, last
 
 
 def _fit(row: Mapping[str, object], sorts: Mapping[str, str], n: int, what: str) -> None:
