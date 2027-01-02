@@ -724,10 +724,12 @@ def render_edit(a: Answers) -> str:
         lines = [f"# Edit {_one(k.title)}", "", "The columns and their meaning are in `create.md` beside this file.", "", *_good(a)]
         return "\n".join(lines + [f"{n}. {s}" for n, s in enumerate(steps, 1)]) + "\n"
     keys = [f for f in k.fields if f.source is Source.FRONTMATTER]
+    first = [f"`{a.discriminator}`"] if a.typed or f"{a.discriminator}: {k.name}" in a.template_text.split("\n") else []  # as the create template has it
     if "field-unknown" in k.rules:
-        steps = [f"Keep the frontmatter to these fields: {', '.join(f'`{f.name}`' for f in keys)}. `check` refuses any other key." if keys else "Add no frontmatter. `check` refuses any key."]
+        every = first + [f"`{f.name}`" for f in keys]
+        steps = [f"Keep the frontmatter to these fields: {', '.join(every)}. `check` refuses any other key." if every else "Add no frontmatter. `check` refuses any key."]
     else:
-        held = [f"`{f.name}`" for f in keys if f.required]
+        held = first + [f"`{f.name}`" for f in keys if f.required]
         steps = [f"Keep these fields in the frontmatter: {', '.join(held)}."] if held else []
     required = [s.heading for s in k.sections if s.required]
     if required:

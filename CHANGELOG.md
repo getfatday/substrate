@@ -2,6 +2,19 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:setup` in a repository that uses Substrate to bring its files up to date.
 
+## 0.32.1
+
+### Fixed
+
+- **An edit that breaks a typed `.tsv` file is refused as you make it.** A wrong value, a missing one or a changed header is caught in Claude Code, as it is in Markdown files.
+- **An edit that Substrate cannot check is no longer passed over in silence.** When `.substrate/manifest.md` or a type does not read, the edit still goes ahead, and you see a line that names the file and what is wrong with it.
+- **`/document-enrich` keeps a link that somebody set after it looked.** It used to write over it. Now it says so, and you look again for a new proposal.
+- **The steps for editing a typed file keep its `type:` line.** For resume notes and eval results they said to have no such line, and for goals, plans and your own types they left it out.
+- **After `pre-commit install`, setup no longer says that the check is off.** It runs, and setup now sees that.
+- **`list-types` finds the skills of goals and plans.** It called them missing. Upgrade now removes such a skill when its type is gone.
+- **A type that cannot be brought over from the document plugin leaves nothing behind.** Its `logic.md` used to stay.
+- **`check --staged` and `changed --staged` work with a manifest outside the folder they check, and `| head` ends a command without an error.**
+
 ## 0.32.0
 
 ### New

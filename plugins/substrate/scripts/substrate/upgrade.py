@@ -342,8 +342,8 @@ def _rendered(h: Held) -> bool:
 
 
 def _kind(h: Held) -> str:
-    """The kind a kind's skill is for: the name of its folder."""
-    return PurePosixPath(h.entry).parent.name
+    """The kind a kind's skill is for."""
+    return kindskill.kind_of(PurePosixPath(h.entry).parent.name)
 
 
 def _defined(host: Path, ours: list[Held], substrate: Source, overlay: Mapping[str, bytes]) -> tuple[list[Artifact], list[str]]:

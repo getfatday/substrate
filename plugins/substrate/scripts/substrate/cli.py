@@ -55,6 +55,7 @@ import json
 import os
 import sys
 import traceback
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -269,6 +270,17 @@ def project() -> Path:
     return Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path.cwd())
 
 
+def ended(run: Callable[[], int]) -> int:
+    """What a command exits with. A reader that stops early, such as `head`, ends it without a trace, and with 1 when it had more to do."""
+    code = 1
+    try:
+        code = run()
+        sys.stdout.flush()
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # else python tries to write the rest again as it exits
+    return code
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["guard"]:  # before argparse: its exit 2 on a stray argument would read as a refusal
@@ -431,7 +443,7 @@ def staged(args: argparse.Namespace, manifest: Path) -> Report | None:
     """check() over the files the index holds, paths and manifest mapped into that copy. None when it holds no manifest."""
     root = args.root.resolve()
     with githooks.staged(root) as tree:
-        inside = tree / manifest.resolve().relative_to(root)
+        inside = githooks.copied(manifest, root, tree)
         if not inside.is_file():
             return None
         heard.carry(manifest, inside)
@@ -494,4 +506,4 @@ def write_render(root: Path, manifest_path: Path) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(ended(main))

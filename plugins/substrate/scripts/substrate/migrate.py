@@ -594,6 +594,7 @@ def migrate(root: Path, manifest_path: Path | None = None, now: str | None = Non
                 moved.append(old)
         logic = root / TYPES / f"{d.name}.skill.md"
         dest = root / ".substrate" / "kinds" / kind / bind.LOGIC
+        wrote = False
         try:
             if logic.is_file():
                 text = sidecar.translate(logic.read_text(encoding="utf-8").removeprefix("\ufeff"), (TYPES / logic.name).as_posix())
@@ -603,7 +604,7 @@ def migrate(root: Path, manifest_path: Path | None = None, now: str | None = Non
                 if not dest.is_file():
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     dest.write_text(text, encoding="utf-8")
-                    out.log.append(f"  write {dest.relative_to(root).as_posix()}: from {logic.name}")
+                    wrote = True
             steps, host = define.write(root, data, host, now)
         except (define.DefineError, sidecar.Refused) as e:
             steps, why = None, str(e)
@@ -613,10 +614,16 @@ def migrate(root: Path, manifest_path: Path | None = None, now: str | None = Non
         if why:
             for old in moved:
                 shutil.move(str(aside / old), root / SKILLS / old)
+            if wrote:
+                dest.unlink()
+                if not any(dest.parent.iterdir()):
+                    dest.parent.rmdir()
             shutil.rmtree(aside, ignore_errors=True)
             out.refused.append((d.name, why))
             continue
         shutil.rmtree(aside, ignore_errors=True)
+        if wrote:
+            out.log.append(f"  write {dest.relative_to(root).as_posix()}: from {logic.name}")
         out.log += [f"  remove {(SKILLS / old).as_posix()}/: the plugin's generated skill for {d.name}" for old in moved]
         ahead = set(names.values())  # a link to a kind this run defines resolves once the run ends
         out.log += [f"  {s.action.value} {s.path}" + (f": {s.note}" if s.note else "") for s in steps if s.action is not define.Action.SAME

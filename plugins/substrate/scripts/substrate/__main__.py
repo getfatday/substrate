@@ -7,11 +7,11 @@ import sys
 from pathlib import Path
 
 if __package__:
-    from .cli import main
+    from .cli import ended, main
 else:
     # Run as a folder: Python put the folder itself on the path. Put its parent there instead,
     # so the folder imports as the `substrate` package.
     sys.path[0] = str(Path(__file__).resolve().parent.parent)
-    from substrate.cli import main
+    from substrate.cli import ended, main
 
-sys.exit(main())
+sys.exit(ended(main))

@@ -119,6 +119,12 @@ def skill(name: str) -> str:
     return f"workflow-{name}" if name in BUILTIN_COMMANDS else name
 
 
+def kind_of(folder: str) -> str:
+    """The kind whose skill() is `folder`."""
+    name = folder.removeprefix("workflow-")
+    return name if skill(name) == folder else folder
+
+
 def path(name: str, home: str = HOME) -> str:
     """Where the skill of the kind `name` lives in a host, in Claude Code's folder or another `home`."""
     return f"{home}/{skill(name)}/SKILL.md"

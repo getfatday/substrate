@@ -2,7 +2,7 @@
 
 The fields, sections and their meaning are in `create.md` beside this file.
 
-1. Keep the frontmatter to these fields: `status`, `approved-by`, `approved-on`, `supersedes`, `superseded-by`. `check` refuses any other key.
+1. Keep the frontmatter to these fields: `type`, `status`, `approved-by`, `approved-on`, `supersedes`, `superseded-by`. `check` refuses any other key.
 2. Keep every required section: What changes, Landing order and dependencies, What stays unproven. Rename or remove one only after you change the kind.
 3. Give each `## PR <id>` section a `Depends on:` line, with `trunk` when it waits for none. Name only PRs that have a `## PR <id>` section, and let no PR wait for itself through others. When one waits for something outside the plan, such as a pull request in another repository, put the link to it there.
 4. Keep every `## PR <id>` section once the plan is approved. Let `python3 .substrate/substrate plan` write the `Held by:`, `Left:` and `Landed:` lines, and write `Dropped: "<the owner's words>"` by hand when the owner takes a PR out.

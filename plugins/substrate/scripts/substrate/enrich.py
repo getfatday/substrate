@@ -26,7 +26,8 @@ The kind's logic file, `<kind>/logic.md` beside its definition, tunes the scan t
 `extra_weight`. A setting enrich cannot read keeps its default and is named on stderr.
 
 --apply reads an edited proposals file and writes each `confirmed: true` proposal: the field's
-new value and `inferred: true`, which marks the file for a person to confirm. A proposal to
+new value and `inferred: true`, which marks the file for a person to confirm. A link that changed
+since the scan stays as it is, and the proposal for it is an error. A proposal to
 create a target writes a new file of the target kind where the manifest places that kind, in the
 first state of its lifecycle. --dry-run counts without writing. Applying a file twice leaves the
 host as applying it once does.
@@ -426,6 +427,12 @@ def with_fields(text: str, values: Mapping[str, object]) -> str:
     return out
 
 
+def changed(path: Path, f: Field, old: object, value: str) -> bool:
+    """Whether the file holds another link than `old`, which the scan saw, and not yet `value`. A list takes one more link."""
+    held = [v for v in link_items((parse.read_document(path).frontmatter or {}).get(f.name), f.type is FieldType.LINKS) if v]
+    return value not in held and (old not in held if old else bool(held) and f.type is FieldType.LINK)
+
+
 def apply(host: Host, proposals: list[dict], dry_run: bool = False) -> Tally:
     tally = Tally()
     writes: dict[Path, str] = {}
@@ -441,13 +448,16 @@ def apply(host: Host, proposals: list[dict], dry_run: bool = False) -> Tally:
             f = next((f for f in links(kind) if f.name == p.get("field")), None)
             if f is None:
                 raise ValueError(f"{p['instance_file']}: `{p.get('field')}` is no link field of {kind.name}")
-            value, create = p.get("proposed_value"), p.get("proposed_create")
+            value, create, target = p.get("proposed_value"), p.get("proposed_create"), None
             if not value and create:
                 target_name, _, name = str(create).partition(":")
                 target = host.kind(target_name)
                 value = new_id(name)
                 if not value:
                     raise ValueError(f"{p['instance_file']}: `{create}` names no target")
+            if value and changed(path, f, p.get("current_value"), str(value)):
+                raise ValueError(f"{p['instance_file']}: `{f.name}` changed since the scan, so it stays as it is. Scan again for a new proposal")
+            if target:
                 rel, fm = place(host, target, value)
                 new = host.root / rel
                 if not new.exists() and new not in writes:

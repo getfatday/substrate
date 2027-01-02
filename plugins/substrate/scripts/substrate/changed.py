@@ -393,8 +393,9 @@ def main(argv: list[str]) -> int:
     try:
         if args.staged:
             with githooks.staged(root) as tree:
-                heard.carry(manifest, tree / manifest.relative_to(root))
-                out = run(tree, tree / manifest.relative_to(root))
+                inside = githooks.copied(manifest, root, tree)
+                heard.carry(manifest, inside)
+                out = run(tree, inside)
         else:
             out = run(root, manifest)
     except NoAnswer as e:

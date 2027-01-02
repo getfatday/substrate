@@ -59,7 +59,7 @@ def skill_states(root: Path) -> tuple[dict[str, str], str]:
     except (upgrade.UpgradeError, upgrade.MaterializeError) as e:
         return {}, str(e)
     prefix = kindskill.HOME + "/"
-    return {v.path.removeprefix(prefix): STATES[v.state] for v in plan.verdicts if v.path.startswith(prefix) and v.path.count("/") == 2}, ""
+    return {kindskill.kind_of(v.path.removeprefix(prefix)): STATES[v.state] for v in plan.verdicts if v.path.startswith(prefix) and v.path.count("/") == 2}, ""
 
 
 def _location(manifest: Manifest, kinds: dict[str, Kind], name: str) -> str:

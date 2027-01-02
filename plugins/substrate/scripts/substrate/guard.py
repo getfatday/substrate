@@ -31,26 +31,30 @@ The verdict follows Claude Code's hook contract. A refusal is JSON on stdout,
 `hookSpecificOutput.permissionDecision: deny` with the reason Claude reads, and exit 0. Anything
 else is silence and exit 0, which decides nothing, so the call goes on to the permission check.
 The guard's own failure is a traceback on stderr and exit 1: Claude Code reports a failed hook and
-lets the call through. A guard bug never blocks an edit, and a verdict never depends on an exit
+lets the call through. A manifest or a kind that does not load is a line on stderr and exit 1 too, since no edit can be
+held to it, and the edit that mends it has to go through. A guard bug never blocks an edit, and a verdict never depends on an exit
 code. The settings entry ends in `|| exit 1` because Python exits 2 when it cannot open the checker,
 and a hook's exit 2 would read as a refusal.
 """
 from __future__ import annotations
 
 import json
+import re
 import traceback
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
 from . import bind, index, parse, routes, validate
 from .files import ignored
-from .model import BUILTIN, MANIFEST, Instance, Kind, Role, Rule, Violation
+from .model import BUILTIN, MANIFEST, Format, Instance, Kind, Role, Rule, Violation
 
 TOOLS = ("Edit", "Write", "MultiEdit")
 STARTS = ("Agent", "Task")  # the tool that starts an agent in a session, which was `Task` before Claude Code 2.1.63
 RULED = b"worker.md before anything else"  # what a session has in its transcript once it has the rule
 BLIND = "blind"
+LINE = re.compile(r"^line \d+: ")  # how a violation in a file of rows says where it is
 # The rules that read one file alone, by the part of the file each reads: the frontmatter, then the
 # body. status-transition is replaced by the one-step rule below.
 PARTS = (("field-required", "field-type", "field-unknown"), ("section-required",))
@@ -77,12 +81,12 @@ def _replace(text: str, old: str, new: str, every: bool) -> str | None:
 
 
 def call(payload: object) -> Call | None:
-    """The call the guard judges, or None: another tool, a file that is not markdown, or an edit the tool would refuse."""
+    """The call the guard judges, or None: another tool, a file no kind reads, or an edit the tool would refuse."""
     if not isinstance(payload, dict) or payload.get("tool_name") not in TOOLS:
         return None
     args = payload.get("tool_input")
     path = args.get("file_path") if isinstance(args, dict) else None
-    if not isinstance(path, str) or not path.endswith(".md"):
+    if not isinstance(path, str) or Format.of(path) is None:
         return None
     file = Path(path)
     before = file.read_text(encoding="utf-8") if file.is_file() else None
@@ -116,20 +120,20 @@ def _checked(rel: str, root: Path, manifest) -> bool:
     return (root / rel).resolve() not in {p.resolve() for p in definitions}
 
 
-def _document(text: str | None) -> parse.Document | parse.ParseError | None:
+def _document(text: str | None, format: Format) -> parse.Document | parse.Tsv | parse.ParseError | None:
     if text is None:
         return None
     try:
-        return parse.parse_document(text)
+        return parse.parse_tsv(text) if format is Format.TSV else parse.parse_document(text)
     except parse.ParseError as e:
         return e
 
 
-def _instance(rel: str, root: Path, kind: Kind, doc: parse.Document | parse.ParseError | None) -> Instance | parse.ParseError | None:
-    if not isinstance(doc, parse.Document):
+def _instance(rel: str, root: Path, kind: Kind, doc: parse.Document | parse.Tsv | parse.ParseError | None) -> Instance | parse.ParseError | None:
+    if doc is None or isinstance(doc, parse.ParseError):
         return doc
     try:
-        return bind.instance(root / rel, root, kind, doc)
+        return bind.tsv_instance(root / rel, root, kind, doc) if isinstance(doc, parse.Tsv) else bind.instance(root / rel, root, kind, doc)
     except parse.ParseError as e:
         return e
 
@@ -178,6 +182,15 @@ def _broken(inst: Instance, kind: Kind, ctx: validate.Context) -> set[Violation]
     return {v for rule in CHEAP if rule in kind.rules for v in validate.RULES[rule].check(inst, kind, ctx)}
 
 
+def _added(had: set[Violation], now: set[Violation]) -> set[Violation]:
+    """What is broken now and was not before. A row that only moved to another line of its file adds nothing."""
+    def told(v: Violation) -> tuple[str, str]:
+        return v.rule_id, LINE.sub("", v.message)
+
+    more = Counter(map(told, now)) - Counter(map(told, had))
+    return {v for v in now - had if more[told(v)]}
+
+
 def _kept(had: set[Violation], now: set[Violation], before: str, after: str) -> set[Violation]:
     """What the file had broken already in a part the call changes, when the call fixes none of it there."""
     changed = [b != a for b, a in zip(parse.split_frontmatter(before)[:2], parse.split_frontmatter(after)[:2])]
@@ -189,28 +202,38 @@ def _kept(had: set[Violation], now: set[Violation], before: str, after: str) -> 
     return out
 
 
-def _named(doc: parse.Document | parse.ParseError | None, discriminator: str) -> str | None:
+def _named(doc: parse.Document | parse.Tsv | parse.ParseError | None, discriminator: str) -> str | None:
     """The kind the file's frontmatter names, if it names one."""
     value = (doc.frontmatter or {}).get(discriminator) if isinstance(doc, parse.Document) else None
     return None if value is None else str(value)
 
 
+class Unjudged(Exception):
+    """What an edit is held to does not read, and why."""
+
+
 def verdict(root: Path, call: Call) -> list[Violation]:
-    """What the call would break in its file that the file did not break before. Empty allows it."""
+    """What the call would break in its file that the file did not break before. Empty allows it. Raises Unjudged when the
+    manifest or the file's kind does not load."""
     root = root.resolve()
     try:
         rel = call.path.resolve().relative_to(root).as_posix()
     except ValueError:
         return []
     path = root / ".substrate" / "manifest.md"
-    manifest = bind.load_manifest(path, root)[0] if path.is_file() else None
-    if manifest is None or not _checked(rel, root, manifest):
+    if not path.is_file() or rel == bind.display(path, root):
         return []
-    kinds, _, _ = bind.load_kinds(manifest, root)
-    after, before = _document(call.after), _document(call.before)
+    manifest, wrong = bind.load_manifest(path, root)
+    if manifest is None:
+        raise Unjudged("; ".join(f"{v.file}: {v.rule_id}: {v.message}" for v in wrong))
+    if not _checked(rel, root, manifest):
+        return []
+    kinds, _, wrong = bind.load_kinds(manifest, root)
+    format = Format.of(rel)
+    after, before = _document(call.after, format), _document(call.before, format)
     key, every = manifest.discriminator, {**BUILTIN, **kinds}
     frontmatter = next((d.frontmatter for d in (after, before) if isinstance(d, parse.Document)), None)
-    collections = [(bind.glob_regex(c.glob), c) for c in manifest.collections]
+    collections = [(bind.glob_regex(c.glob), c) for c in manifest.collections if bind.reads(kinds.get(c.kind), rel)]
     binding = bind.bind(rel, frontmatter, manifest.discriminator, collections)
     kind = binding and every.get(binding.kind)
     was, now = _named(before, key), _named(after, key)
@@ -219,6 +242,8 @@ def verdict(root: Path, call: Call) -> list[Violation]:
         return [Violation(rel, "kind-change", f"`{key}` changes from `{was}` to `{now}`, which swaps the kind that governs the file", f"set `{key}` back to `{was}`, or write the file anew as a `{now}` where that kind keeps its files")]
     if kind is None and binding is not None and binding.collection is None and now is not None and now != was and bind.can_name(now, every):
         return [Violation(rel, "kind-unknown", f"`{key}: {now}` names no registered kind", f"define `{now}` first, or fix `{key}`")]
+    if kind is None and binding is not None and binding.kind in manifest.kinds:
+        raise Unjudged("; ".join(f"{v.file}: {v.rule_id}: {v.message}" for v in wrong))
     if kind is None or kind is MANIFEST:
         return []
     new, old = _instance(rel, root, kind, after), _instance(rel, root, kind, before)
@@ -229,7 +254,7 @@ def verdict(root: Path, call: Call) -> list[Violation]:
     found = _broken(new, kind, _context(root, manifest, kinds, kind, new))
     if isinstance(old, Instance):
         had = _broken(old, kind, _context(root, manifest, kinds, kind, old))
-        found = (found - had) | _kept(had, found, call.before, call.after)
+        found = _added(had, found) | _kept(had, found, call.before, call.after)
     moved = step(rel, kind, old if isinstance(old, Instance) else None, new) if "status-transition" in kind.rules else None
     if moved is not None and not isinstance(old, parse.ParseError):
         found.add(moved)
@@ -266,12 +291,15 @@ def deny(reason: str) -> dict:
 
 
 def main(root: Path, stdin: TextIO, stdout: TextIO, stderr: TextIO) -> int:
-    """Read a hook payload, and print a refusal when the call breaks its file. Exit 1 only on the guard's own failure."""
+    """Read a hook payload, and print a refusal when the call breaks its file. Exit 1 only when it could not judge the call."""
     try:
         payload = json.load(stdin)
         c = call(payload)
         found = verdict(root, c) if c else []
         reason = refusal(found) if found else unruled(root, payload)
+    except Unjudged as e:
+        stderr.write(f"substrate guard: this edit goes ahead unchecked, since {e}. Run `python3 .substrate/substrate check` for the fix.\n")
+        return 1
     except Exception:
         stderr.write("substrate guard: the guard failed, so the call goes ahead unchecked.\n" + traceback.format_exc())
         return 1
