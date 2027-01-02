@@ -36,7 +36,8 @@ from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import parse
+from . import git, parse
+from .git import GitError
 
 try:
     import fcntl
@@ -61,7 +62,7 @@ class Refused(Exception):
 
 
 class CannotRun(Exception):
-    """The file, or git, cannot be read or written."""
+    """The file is no plan, or the repository's hook refused the change."""
 
 
 def waits(line: str, known: Collection[str]) -> Iterator[str]:
@@ -305,20 +306,12 @@ def report(text: str) -> list[str]:
     return lines
 
 
-def _git(repo: Path, *args: str, stdin: str | None = None, index: str | None = None) -> str:
-    env = {**os.environ, "GIT_INDEX_FILE": index} if index else None
-    run = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, input=(stdin or "").encode(), env=env)
-    if run.returncode:
-        raise CannotRun((run.stderr or run.stdout).decode(errors="replace").strip() or f"git {args[0]} failed")
-    return run.stdout.decode(errors="replace").strip()
-
-
 def _checked(repo: Path, index: str) -> None:
     """Run the repository's pre-commit hook on the index, to accept or refuse it. What the hook
     stages stays out: the work tree still holds the old plan, so a hook that adds the file again would
     put that over the change. `git hook run` needs git 2.36, so the file is run itself."""
-    top = _git(repo, "rev-parse", "--show-toplevel")
-    hook = Path(top, _git(Path(top), "rev-parse", "--git-path", "hooks/pre-commit"))
+    top = git.line(repo, "rev-parse", "--show-toplevel")
+    hook = Path(top, git.line(Path(top), "rev-parse", "--git-path", "hooks/pre-commit"))
     if not hook.is_file() or not os.access(hook, os.X_OK):
         return
     def start(*command: str) -> subprocess.CompletedProcess[bytes]:
@@ -347,8 +340,8 @@ def _change(change: Callable[[str], str], text: str) -> str:
 def alone(repo: Path) -> Iterator[None]:
     """Let one `plan` command at a time change this work tree, so that claims started together queue up."""
     try:
-        folder = _git(repo, "rev-parse", "--absolute-git-dir")
-    except CannotRun:
+        folder = git.line(repo, "rev-parse", "--absolute-git-dir")
+    except GitError:
         folder = None
     if folder is None or fcntl is None:
         yield
@@ -363,10 +356,10 @@ def newer(file: Path, text: str) -> str | None:
     is another branch's, or this branch's before a pull. Trunk's copy stays as it was approved while the run goes on, so nothing is read or claimed there."""
     branch = f"plan/{file.stem}"
     try:
-        if _git(file.parent, "branch", "--show-current") == branch and _git(file.parent, "rev-list", "--count", f"HEAD..refs/remotes/origin/{branch}") == "0":
+        if git.line(file.parent, "branch", "--show-current") == branch and git.line(file.parent, "rev-list", "--count", f"HEAD..refs/remotes/origin/{branch}") == "0":
             return None
-        there = _git(file.parent, "show", f"refs/remotes/origin/{branch}:./{file.name}")
-    except CannotRun:  # no git, or no such branch, or no such file on it
+        there = git.line(file.parent, "show", f"refs/remotes/origin/{branch}:./{file.name}")
+    except GitError:  # no git, or no such branch, or no such file on it
         return None
     return None if there == text.strip() or Plan(text).status == "done" else branch
 
@@ -375,19 +368,19 @@ def take_in(file: Path) -> str:
     """Bring the plan's branch level with its remote, and return the commit both are at. Refuses any
     other branch, and one with commits of its own, since a push would carry those along."""
     repo, branch = file.parent, f"plan/{file.stem}"
-    now = _git(repo, "branch", "--show-current")
+    now = git.line(repo, "branch", "--show-current")
     if now != branch:
         raise Refused(f"--push works on the plan's own branch, and this is {now or 'no branch'}: run `git switch {branch}` first")
-    if not _git(repo, "ls-remote", "origin", f"refs/heads/{branch}"):
+    if not git.line(repo, "ls-remote", "origin", f"refs/heads/{branch}"):
         raise Refused(f"origin has no {branch} yet: run `git push -u origin {branch}` first")
-    _git(repo, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
-    tip = _git(repo, "rev-parse", f"refs/remotes/origin/{branch}")
-    if _git(repo, "rev-list", "--count", f"{tip}..HEAD") != "0":
+    git.line(repo, "fetch", "--quiet", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
+    tip = git.line(repo, "rev-parse", f"refs/remotes/origin/{branch}")
+    if git.line(repo, "rev-list", "--count", f"{tip}..HEAD") != "0":
         raise Refused(f"{branch} has commits that origin does not. Push them or take them off, since this would push them too")
-    if _git(repo, "rev-parse", "HEAD") != tip:
+    if git.line(repo, "rev-parse", "HEAD") != tip:
         try:
-            _git(repo, "merge", "--quiet", "--ff-only", tip)
-        except CannotRun as e:
+            git.line(repo, "merge", "--quiet", "--ff-only", tip)
+        except GitError as e:
             raise Refused(f"origin/{branch} has commits this work tree cannot take in as it is. Commit or undo your changes, then `git pull`: {e}") from e
     return tip
 
@@ -395,23 +388,23 @@ def take_in(file: Path) -> str:
 def publish(file: Path, tip: str, change: Callable[[str], str], message: str) -> None:
     """Put the changed file on the remote as one commit on `tip`, and only then change it here."""
     repo, ref = file.parent, f"refs/heads/plan/{file.stem}"
-    path = _git(repo, "rev-parse", "--show-prefix") + file.name
+    path = git.line(repo, "rev-parse", "--show-prefix") + file.name
     old = _read(file)
     new = _change(change, old)
-    mode = (_git(repo, "ls-tree", "--full-tree", tip, "--", path) or "100644").split()[0]
+    mode = (git.line(repo, "ls-tree", "--full-tree", tip, "--", path) or "100644").split()[0]
     with tempfile.TemporaryDirectory() as tmp:
         index = str(Path(tmp) / "index")  # an index of our own: what somebody staged stays out of it
-        _git(repo, "read-tree", tip, index=index)
-        blob = _git(repo, "hash-object", "-w", "--stdin", "--path", file.name, stdin=new)
-        _git(repo, "update-index", "--add", "--cacheinfo", f"{mode},{blob},{path}", index=index)
-        tree = _git(repo, "write-tree", index=index)
-        if tree != _git(repo, "rev-parse", f"{tip}^{{tree}}"):
+        git.line(repo, "read-tree", tip, index=index)
+        blob = git.line(repo, "hash-object", "-w", "--stdin", "--path", file.name, stdin=new.encode())
+        git.line(repo, "update-index", "--add", "--cacheinfo", f"{mode},{blob},{path}", index=index)
+        tree = git.line(repo, "write-tree", index=index)
+        if tree != git.line(repo, "rev-parse", f"{tip}^{{tree}}"):
             _checked(repo, index)
-            commit = _git(repo, "commit-tree", tree, "-p", tip, "-m", message)
+            commit = git.line(repo, "commit-tree", tree, "-p", tip, "-m", message)
             try:
-                _git(repo, "push", "--quiet", f"--force-with-lease={ref}:{tip}", "origin", f"{commit}:{ref}")
-            except CannotRun as e:
-                there = _git(repo, "ls-remote", "origin", ref).partition("\t")[0]
+                git.line(repo, "push", "--quiet", f"--force-with-lease={ref}:{tip}", "origin", f"{commit}:{ref}")
+            except GitError as e:
+                there = git.line(repo, "ls-remote", "origin", ref).partition("\t")[0]
                 if there not in (tip, commit):
                     raise Refused("another session moved the plan first. Run `git pull` and `plan next` again") from e
                 if there == tip:
@@ -425,9 +418,9 @@ def publish(file: Path, tip: str, change: Callable[[str], str], message: str) ->
         if now != new:
             file.write_bytes((new if now == old else _change(change, now)).encode("utf-8"))
         if commit != tip:
-            _git(repo, "update-ref", ref, commit, tip)
-        _git(repo, "reset", "--quiet", "--", file.name)
-    except (CannotRun, Refused) as e:
+            git.line(repo, "update-ref", ref, commit, tip)
+        git.line(repo, "reset", "--quiet", "--", file.name)
+    except (CannotRun, GitError, Refused) as e:
         print(f"substrate: {file}: the remote has it, but this work tree is not level with it. Run `git reset -- {file}` before you commit anything: {e}", file=sys.stderr)
 
 
@@ -437,8 +430,8 @@ def _landing(repo: Path, at: str) -> str:
         return at
     if re.fullmatch(r"[0-9a-fA-F]{7,64}", at):
         try:
-            return _git(repo, "rev-parse", "--verify", "--quiet", f"{at}^{{commit}}")
-        except CannotRun:
+            return git.line(repo, "rev-parse", "--verify", "--quiet", f"{at}^{{commit}}")
+        except GitError:
             raise Refused(f"this repository has no commit {at}") from None
     raise Refused("--at takes the URL or the commit where the step landed")
 
@@ -492,6 +485,6 @@ def main(argv: list[str]) -> int:
     except Refused as e:
         print(f"substrate: {args.file}: {e}", file=sys.stderr)
         return 1
-    except (CannotRun, OSError, UnicodeDecodeError) as e:
+    except (CannotRun, GitError, OSError, UnicodeDecodeError) as e:
         print(f"substrate: {args.file}: {e}", file=sys.stderr)
         return 2

@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import TextIO
 
 from . import bind, index, parse, routes, validate
+from .files import ignored
 from .model import BUILTIN, MANIFEST, Instance, Kind, Lifecycle, Role, Rule, Violation
 
 TOOLS = ("Edit", "Write", "MultiEdit")
@@ -95,9 +96,9 @@ def call(payload: object) -> Call | None:
 
 
 def _checked(rel: str, root: Path, manifest) -> bool:
-    """Whether `check` reads the file as an instance, as bind.walk and bind.scan decide."""
+    """Whether `check` reads the file as an instance, as bind.scan decides."""
     folders = [rel[: i + 1] for i, ch in enumerate(rel) if ch == "/"]
-    if ".git/" in folders or any(bind.glob_regex(g).fullmatch(p) for g in manifest.ignore for p in [*folders, rel]):
+    if ".git/" in folders or ignored(rel, [bind.glob_regex(g) for g in manifest.ignore]):
         return False
     ops = bind.operations(bind.display(manifest.path, root), [(n, bind.display(p, root)) for n, p in manifest.kinds.items()])
     if folders and folders[-1] in ops:

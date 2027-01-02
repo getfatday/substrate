@@ -319,8 +319,10 @@ def parse_answers(data: object, manifest: Manifest, reserve: bool = True, hosted
         where = f"fields[{i}]"
         f = _take(row, where, {"name": str, "type": str, "required": bool, "values": list, "target": str, "pattern": str, "about": str}, ("name", "type"))
         key = parse.KEY.fullmatch(f"{f['name']}:")
-        if key is None or f["name"] in parse.RESERVED or f["name"] == manifest.discriminator:
+        if key is None or f["name"] in parse.RESERVED:
             raise DefineError(f"{where}.name `{f['name']}` is not a frontmatter key this host can use")
+        if f["name"] == manifest.discriminator and (top.get("typed") or not files):
+            raise DefineError(f"{where}.name `{f['name']}` is the key a file names its kind under. A kind can hold it as a field of its own only when `files` says where its files are and `typed` is not true")
         try:
             type_ = FieldType(f["type"])
         except ValueError:

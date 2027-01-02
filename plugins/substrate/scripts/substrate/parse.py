@@ -257,7 +257,7 @@ def _plain(text: str, lineno: int, flow: bool) -> object:
     if VERSION.fullmatch(text):
         return text
     if text[0] in "0123456789+." and set(text) <= NUMERIC:
-        raise Loose(lineno, f"plain scalar `{text}` may read as a number or timestamp; quote it")
+        raise (FrontmatterError if flow else Loose)(lineno, f"plain scalar `{text}` may read as a number or timestamp; quote it")
     if ": " in text or text.endswith(":") or " #" in text:
         raise (FrontmatterError if flow else Loose)(lineno, f"plain scalar `{text}` holds `: ` or ` #`; quote it")
     if flow and any(c in text for c in ",[]{}:#"):

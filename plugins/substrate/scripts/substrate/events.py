@@ -23,7 +23,6 @@ import enum
 import json
 import posixpath
 import re
-import subprocess
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -31,7 +30,9 @@ from functools import cached_property
 from pathlib import Path
 from typing import TextIO
 
-from . import bind, parse
+from . import bind, git, parse
+from .files import ignored
+from .git import Diff, GitError
 from .model import MANIFEST, Collection, Format
 
 VERSION = "0.1.0"
@@ -40,10 +41,6 @@ MANIFEST_PATH = ".substrate/manifest.md"
 EXCLUDED = (bind.HOME, bind.CLAUDE, ".config/")
 STATUS = "status"
 DOCUMENTS = tuple(f"*{f.suffix}" for f in Format)  # the pathspecs of every file a kind can read
-
-
-class GitError(RuntimeError):
-    """Git cannot answer: not a repository, a bad range, an unreadable object."""
 
 
 class Op(enum.Enum):
@@ -61,15 +58,6 @@ class Commit:
     ts: str  # the author date in UTC, such as 2026-03-01T12:00:00Z
     actor: str  # `Name <email>`
     message: str  # the subject line
-
-
-@dataclass(frozen=True)
-class Change:
-    """One markdown file in a commit's diff against its first parent, as git's name-status reads it."""
-
-    status: str  # A, M, D, T, or R / C followed by a score
-    path: str
-    old: str | None = None  # the source path of a rename or a copy
 
 
 Value = str | list[str]
@@ -110,86 +98,68 @@ class Event:
 # ---------------------------------------------------------------- git
 
 
-class Git:
-    def __init__(self, repo: Path) -> None:
-        self.repo = repo
+def commits(repo: Path, rev_range: str | None) -> list[Commit]:
+    """Every commit on the first-parent chain that changes a markdown or tsv file, oldest first."""
+    sep = "\x1f"
+    try:
+        records = git.words(repo, "log", "--first-parent", "--reverse", "-z", f"--format={sep.join(['%H', '%P', '%aI', '%an <%ae>', '%s'])}", *([rev_range] if rev_range else []), "--", *DOCUMENTS)
+    except GitError as e:
+        if not rev_range and ("does not have any commits yet" in str(e) or "bad default revision" in str(e)):
+            return []
+        raise GitError(f"git log failed: {e}") from None
+    found = []
+    for record in records:
+        parts = record.strip("\n").split(sep)
+        if len(parts) == 5:
+            sha, parents, ts, actor, message = parts
+            found.append(Commit(sha, parents.split()[0] if parents.split() else None, utc(ts), actor, message))
+    return found
 
-    def run(self, *args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
-        return subprocess.run(["git", "-C", str(self.repo), *args], input=stdin, capture_output=True)
 
-    def out(self, *args: str, stdin: bytes | None = None) -> bytes:
-        r = self.run(*args, stdin=stdin)
-        if r.returncode:
-            raise GitError(f"git {args[0]} failed: {r.stderr.decode('utf-8', 'replace').strip()}")
-        return r.stdout
+def changes(repo: Path, commit: Commit) -> list[Diff]:
+    """The commit's markdown and tsv files against its first parent, or against the empty tree when it
+    has none or the parent is past a shallow clone's boundary."""
+    def told(*trees: str) -> list[Diff]:
+        return list(git.diffs(git.words(repo, "diff-tree", "--no-commit-id", "-r", "-M", "-z", *trees, "--", *DOCUMENTS)))
 
-    def ensure(self) -> None:
-        r = self.run("rev-parse", "--git-dir")
-        if r.returncode:
-            raise GitError(f"{str(self.repo)!r} is not a git repository: {r.stderr.decode('utf-8', 'replace').strip()}")
+    if commit.parent:
+        try:
+            return told(commit.parent, commit.sha)
+        except GitError:
+            pass
+    return told("--root", commit.sha)
 
-    def commits(self, rev_range: str | None) -> list[Commit]:
-        """Every commit on the first-parent chain that changes a markdown or tsv file, oldest first."""
-        sep = "\x1f"
-        args = ["log", "--first-parent", "--reverse", "-z", f"--format={sep.join(['%H', '%P', '%aI', '%an <%ae>', '%s'])}"]
-        r = self.run(*args, *([rev_range] if rev_range else []), "--", *DOCUMENTS)
-        if r.returncode:
-            err = r.stderr.decode("utf-8", "replace")
-            if not rev_range and ("does not have any commits yet" in err or "bad default revision" in err):
-                return []
-            raise GitError(f"git log failed: {err.strip()}")
-        out = []
-        for record in r.stdout.decode("utf-8", "replace").split("\0"):
-            parts = record.strip("\n").split(sep)
-            if len(parts) == 5:
-                sha, parents, ts, actor, message = parts
-                out.append(Commit(sha, parents.split()[0] if parents.split() else None, utc(ts), actor, message))
-        return out
 
-    def changes(self, commit: Commit) -> list[Change]:
-        """The commit's markdown and tsv files against its first parent, or against the empty tree when it
-        has none or the parent is past a shallow clone's boundary."""
-        base = ("diff-tree", "--no-commit-id", "-r", "-M", "--name-status", "-z")
-        r = self.run(*base, commit.parent, commit.sha, "--", *DOCUMENTS) if commit.parent else None
-        raw = r.stdout if r is not None and r.returncode == 0 else self.out(*base, "--root", commit.sha, "--", *DOCUMENTS)
-        tokens = raw.decode("utf-8", "replace").split("\0")
-        out, i = [], 0
-        while i < len(tokens):
-            status = tokens[i]
-            if not status:
-                i += 1
-            elif status[0] in "RC" and i + 2 < len(tokens):
-                out.append(Change(status, tokens[i + 2], tokens[i + 1]))
-                i += 3
-            elif status[0] not in "RC" and i + 1 < len(tokens):
-                out.append(Change(status, tokens[i + 1]))
-                i += 2
-            else:
-                break
-        return out
+def log(repo: Path) -> list[tuple[str, list[Diff]]]:
+    """Each commit's id and its markdown and tsv files as changes() gives them, newest first, read in one git run. A
+    path is from `repo`, and a file outside it is left out."""
+    raw = git.run(repo, "log", "--first-parent", "-m", "--root", "-M", "--raw", "--no-abbrev", "--relative", "-z", "--format=%x01%H", "--", *DOCUMENTS)
+    commits = [record.partition("\0") for record in raw.decode("utf-8", "replace").split("\x01")[1:]]
+    return [(sha, list(git.diffs(w for w in rest.removeprefix("\n").split("\0") if w))) for sha, _, rest in commits]
 
-    def texts(self, specs: Sequence[tuple[str, str]]) -> list[str | None]:
-        """The text of each (revision, path), None where the revision holds no such file."""
-        batched = [s for s in specs if "\n" not in s[1]]
-        query = "".join(f"{rev}:{path}\n" for rev, path in batched).encode()
-        out = self.out("cat-file", "--batch", stdin=query) if batched else b""
-        found: dict[tuple[str, str], str | None] = {}
-        pos = 0
-        for spec in batched:
-            end = out.index(b"\n", pos)
-            header = out[pos:end].split()
-            pos = end + 1
-            if header[-1] in (b"missing", b"ambiguous") or len(header) != 3:
-                found[spec] = None
-                continue
-            size = int(header[2])
-            found[spec] = out[pos : pos + size].decode("utf-8", "replace") if header[1] == b"blob" else None
-            pos += size + 1
-        for rev, path in specs:
-            if (rev, path) not in found:  # a path cat-file's line protocol cannot carry
-                r = self.run("show", f"{rev}:{path}")
-                found[(rev, path)] = r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
-        return [found[s] for s in specs]
+
+def texts(repo: Path, specs: Sequence[tuple[str, str]]) -> list[str | None]:
+    """The text of each (revision, path), None where the revision holds no such file."""
+    return [blob and blob[1] for blob in git.blobs(repo, [f"{rev}:{path}" for rev, path in specs])]
+
+
+def name_status(raw: str) -> list[Change]:
+    """The changes in git's `--name-status -z` output."""
+    tokens = raw.split("\0")
+    out, i = [], 0
+    while i < len(tokens):
+        status = tokens[i]
+        if not status:
+            i += 1
+        elif status[0] in "RC" and i + 2 < len(tokens):
+            out.append(Change(status, tokens[i + 2], tokens[i + 1]))
+            i += 3
+        elif status[0] not in "RC" and i + 1 < len(tokens):
+            out.append(Change(status, tokens[i + 1]))
+            i += 2
+        else:
+            break
+    return out
 
 
 def utc(ts: str) -> str:
@@ -292,8 +262,7 @@ class Schema:
         format than its kind reads: a tsv kind reads .tsv files, every other kind .md files."""
         if text is None or posixpath.dirname(path) + "/" in self.operations:
             return None
-        folders = [path[: i + 1] for i, ch in enumerate(path) if ch == "/"]
-        if any(rx.fullmatch(p) for rx in self.ignore for p in [*folders, path]):
+        if ignored(path, self.ignore):
             return None
         tsv = path.endswith(Format.TSV.suffix)
         binding = bind.bind(path, {} if tsv else text.frontmatter, self.discriminator, [(rx, c) for rx, c in self.collections if (c.kind in self.tsv) == tsv])
@@ -303,10 +272,10 @@ class Schema:
         return self.status.get(kind or "", STATUS)
 
 
-def schema(git: Git, rev: str) -> Schema:
+def schema(repo: Path, rev: str) -> Schema:
     """The schema at `rev`: its manifest's discriminator, collections, ignore list and kinds. The
     default when the revision holds no manifest, or one that does not parse."""
-    (text,) = git.texts([(rev, MANIFEST_PATH)])
+    (text,) = texts(repo, [(rev, MANIFEST_PATH)])
     if text is None:
         return Schema()
     try:
@@ -317,7 +286,7 @@ def schema(git: Git, rev: str) -> Schema:
     except (parse.ParseError, ValueError, KeyError, TypeError, AttributeError):
         return Schema()
     defined = {}
-    for name, text in zip(kinds, git.texts([(rev, p) for p in kinds.values()])):
+    for name, text in zip(kinds, texts(repo, [(rev, p) for p in kinds.values()])):
         try:
             defined[name] = (parse.parse_document(text).frontmatter or {}) if text else {}
         except parse.ParseError:
@@ -369,12 +338,11 @@ class Draft:
     from_path: str | None
 
 
-def draft(change: Change, before: Text | None, after: Text | None, then: Schema, now: Schema) -> Draft | None:
+def draft(change: Diff, before: Text | None, after: Text | None, then: Schema, now: Schema) -> Draft | None:
     """The event for one changed file, None when it lands outside the documents or is typed neither before nor after."""
     if change.path.startswith(EXCLUDED):
         return None
-    old = change.old or change.path
-    kind_before, kind_after = then.kind(old, before), now.kind(change.path, after)
+    kind_before, kind_after = then.kind(change.old, before), now.kind(change.path, after)
     if kind_before is None and kind_after is None:
         return None
     code = change.status[0]
@@ -398,29 +366,31 @@ def draft(change: Change, before: Text | None, after: Text | None, then: Schema,
 
 def derive(repo: Path, rev_range: str | None = None) -> list[Event]:
     """Every event in the range, oldest first. Raises GitError when git cannot read it."""
-    git = Git(repo)
-    git.ensure()
+    try:
+        git.run(repo, "rev-parse", "--git-dir")
+    except GitError as e:
+        raise GitError(f"{str(repo)!r} is not a git repository: {e}") from None
     schemas: dict[str, Schema] = {}
 
     def at(rev: str | None) -> Schema:
         if rev is None:
             return Schema()
         if rev not in schemas:
-            schemas[rev] = schema(git, rev)
+            schemas[rev] = schema(repo, rev)
         return schemas[rev]
 
     events: list[Event] = []
-    for commit in git.commits(rev_range):
-        changes = sorted(git.changes(commit), key=lambda c: c.path.encode("utf-8"))
+    for commit in commits(repo, rev_range):
+        found = sorted(changes(repo, commit), key=lambda c: c.path.encode("utf-8"))
         specs = []
-        for c in changes:
+        for c in found:
             reads_before = c.status[0] != "A" and commit.parent is not None
-            specs += [(commit.parent, c.old or c.path) if reads_before else None, (commit.sha, c.path) if c.status[0] != "D" else None]
+            specs += [(commit.parent, c.old) if reads_before else None, (commit.sha, c.path) if c.status[0] != "D" else None]
         wanted = [s for s in specs if s is not None]
-        texts = iter(git.texts(wanted))
-        read = [Text.of(next(texts)) if s is not None else None for s in specs]
+        said = iter(texts(repo, wanted))
+        read = [Text.of(next(said)) if s is not None else None for s in specs]
         then, now = at(commit.parent), at(commit.sha)
-        drafts = [d for i, c in enumerate(changes) if (d := draft(c, read[2 * i], read[2 * i + 1], then, now))]
+        drafts = [d for i, c in enumerate(found) if (d := draft(c, read[2 * i], read[2 * i + 1], then, now))]
         events += [Event(commit, d.document, d.type, d.op, d.changes, seq, d.from_path) for seq, d in enumerate(drafts)]
     return events
 

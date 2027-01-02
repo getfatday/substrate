@@ -33,7 +33,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from . import bind, cli, githooks, map_probe, materialize, migrate, provenance, sidecar, upgrade
+from . import bind, cli, git, githooks, map_probe, materialize, migrate, provenance, sidecar, upgrade
 from .materialize import Action, MaterializeError, Source
 from .provenance import StampError, order
 from .upgrade import State, UpgradeError
@@ -114,18 +114,9 @@ def templates() -> tuple[str, ...]:
     return materialize.templates(Source.at(materialize.SUBSTRATE))
 
 
-def git(host: Path, *args: str) -> str:
-    """What git prints, or nothing when it fails or the folder is not in a repository."""
-    try:
-        done = subprocess.run(["git", "-C", str(host), *args], capture_output=True, text=True)
-    except FileNotFoundError:
-        return ""
-    return done.stdout.rstrip("\n") if done.returncode == 0 else ""
-
-
 def restores(host: Path) -> str:
     """The command that brings the manifest back as the last commit that had it held it."""
-    last = git(host, "log", "-1", "--format=%h", "--diff-filter=AM", "--", materialize.MANIFEST)
+    last = git.line(host, "log", "-1", "--format=%h", "--diff-filter=AM", "--", materialize.MANIFEST, refused="")
     return f"git checkout {last} -- {materialize.MANIFEST}" if last else ""
 
 
@@ -270,7 +261,7 @@ def render(seen: Look) -> str:
     if known := notes(plan, seen):
         out += ["", "To know:", "", *listing(f"{n.rstrip('.')}." for n in known)]
     choices = "".join(f" {c}" for c in seen.choices)
-    if todo and (dirty := git(seen.host, "status", "--porcelain").splitlines()):
+    if todo and (dirty := git.line(seen.host, "status", "--porcelain", refused="").splitlines()):
         out += ["", f"{count(len(dirty), 'path')} here {'is' if len(dirty) == 1 else 'are'} not committed yet. Commit first to see setup's changes on their own."]
     if todo:
         out += ["", f"Nothing is written yet. On a yes, run this again with `--yes {seen.id}{choices}`."]

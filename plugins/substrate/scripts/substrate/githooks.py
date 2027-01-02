@@ -33,36 +33,24 @@ from __future__ import annotations
 import os
 import shlex
 import shutil
-import subprocess
 import tempfile
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import git
+from .git import GitError
+
 HOOKS = ".substrate/hooks"
 PRE_COMMIT = f"{HOOKS}/pre-commit"
 MARKER = "substrate/hooks/pre-commit"  # in a hook that runs Substrate's
 
 
-class NotGit(Exception):
-    """The folder is not inside a git work tree."""
-
-
-def _git(root: Path, *args: str, check: bool = True) -> str:
-    result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
-    if check and result.returncode:
-        raise NotGit(result.stderr.strip() or f"git {args[0]} failed")
-    return result.stdout.strip() if result.returncode == 0 else ""
-
-
 def changed(root: Path) -> set[str]:
     """The paths under the root, relative to it, that the index changes from HEAD: every staged one before the first commit."""
-    if _git(root, "rev-parse", "--verify", "-q", "HEAD", check=False):
-        out = _git(root, "diff", "--cached", "--name-only", "--no-renames", "--relative", "-z", "HEAD", "--")
-    else:
-        out = _git(root, "ls-files", "-z")
-    return {p for p in out.split("\0") if p}
+    born = git.line(root, "rev-parse", "--verify", "-q", "HEAD", refused="")
+    return set(git.words(root, "diff", "--cached", "--name-only", "--no-renames", "--relative", "-z", "HEAD", "--") if born else git.words(root, "ls-files", "-z"))
 
 
 @contextmanager
@@ -70,9 +58,9 @@ def staged(root: Path) -> Iterator[Path]:
     """The root as the index holds it: a temporary copy of the index's files, with git pointed at
     the host's repository and a scratch copy of its index for as long as the block runs."""
     root = root.resolve()
-    prefix = _git(root, "rev-parse", "--show-prefix")
-    git_dir = Path(root, _git(root, "rev-parse", "--git-dir")).resolve()
-    index = Path(root, _git(root, "rev-parse", "--git-path", "index")).resolve()  # honors GIT_INDEX_FILE, as in a hook
+    prefix = git.line(root, "rev-parse", "--show-prefix")
+    git_dir = Path(root, git.line(root, "rev-parse", "--git-dir")).resolve()
+    index = Path(root, git.line(root, "rev-parse", "--git-path", "index")).resolve()  # honors GIT_INDEX_FILE, as in a hook
     saved = {k: os.environ.get(k) for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")}
     with tempfile.TemporaryDirectory(prefix="substrate-staged-") as tmp:
         tree = Path(tmp, "tree")
@@ -84,7 +72,7 @@ def staged(root: Path) -> Iterator[Path]:
         try:
             # `-u` records each copy's times in the scratch index, and git trusts a time only when it is older than the
             # index, so later git calls need not read every file again. Nothing changes the copy after this.
-            _git(tree, "checkout-index", "--all", "--force", "-u")
+            git.run(tree, "checkout-index", "--all", "--force", "-u")
             if scratch.is_file():
                 os.utime(scratch, (late := time.time() + 60, late))
             yield tree / prefix
@@ -100,20 +88,20 @@ def inactive(root: Path) -> str | None:
     """The line that says the pre-commit check is off in this clone and how to turn it on, or None when it is on. It changes nothing."""
     root = root.resolve()
     try:
-        top = Path(_git(root, "rev-parse", "--show-toplevel")).resolve()
-    except (NotGit, FileNotFoundError):
+        top = Path(git.line(root, "rev-parse", "--show-toplevel")).resolve()
+    except GitError:
         return None
     ours = (root / HOOKS).resolve()
     if not (ours / "pre-commit").is_file():
         return None
-    value = _git(root, "config", "--get", "core.hooksPath", check=False)
+    value = git.line(root, "config", "--get", "core.hooksPath", refused="")
     if value:
         folder = (top / os.path.expanduser(value)).resolve()
         if folder == ours:
             return None
         where = f"core.hooksPath, `{value}`"
     else:
-        folder = (root / _git(root, "rev-parse", "--git-common-dir")).resolve() / "hooks"
+        folder = (root / git.line(root, "rev-parse", "--git-common-dir")).resolve() / "hooks"
         active = sorted(p.name for p in folder.glob("*") if p.is_file() and not p.name.endswith(".sample") and os.access(p, os.X_OK)) if folder.is_dir() else []
         if not active:
             rel = os.path.relpath(ours, top)
@@ -143,10 +131,10 @@ def merged(root: Path) -> tuple[Path, str] | None:
     """
     root = root.resolve()
     try:
-        top = Path(_git(root, "rev-parse", "--show-toplevel")).resolve()
-    except (NotGit, FileNotFoundError):
+        top = Path(git.line(root, "rev-parse", "--show-toplevel")).resolve()
+    except GitError:
         return None
-    value = _git(root, "config", "--get", "core.hooksPath", check=False)
+    value = git.line(root, "config", "--get", "core.hooksPath", refused="")
     if not value:
         return None
     folder = (top / os.path.expanduser(value)).resolve()

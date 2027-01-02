@@ -16,14 +16,14 @@ A squash hides its branch: a file changed there counts as changed after everythi
 """
 from __future__ import annotations
 
+import contextlib
 import re
-import subprocess
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO
 
-from . import events, history
+from . import events, git
+from .files import Files
 from .lint import values
 from .model import ANY_KIND, Instance, Note
 from .validate import Context
@@ -70,8 +70,8 @@ def last_changes(root: Path, sources: dict[str, set[str]], names: dict[str, str]
     at = {old: now for now, old in names.items()}  # the path at the commit the walk is on -> the path now
     todo = {path for path in sources if path in names}
     found: dict[str, dict[str, Seen]] = {}
-    command = ["git", "-C", str(root), "-c", "log.showRoot=true", "log", "-M", "--no-show-signature", "--no-diff-merges", "--name-status", "-z", "--relative", "--format=%x01%H", "HEAD", "--", *events.DOCUMENTS]
-    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as log:
+    log = git.stream(root, "-c", "log.showRoot=true", "log", "-M", "--no-show-signature", "--no-diff-merges", "--name-status", "-z", "--relative", "--format=%x01%H", "HEAD", "--", *events.DOCUMENTS)
+    with contextlib.closing(log):
         rev = ""
         moves: list[tuple[str, str]] = []
 
@@ -80,7 +80,7 @@ def last_changes(root: Path, sources: dict[str, set[str]], names: dict[str, str]
                 at[old] = now
             moves.clear()
 
-        tokens = _tokens(log.stdout)
+        tokens = filter(None, (word.lstrip("\n") for word in log))  # a commit, a status or a path
         for token in tokens:
             if token.startswith("\x01"):
                 step()
@@ -98,18 +98,7 @@ def last_changes(root: Path, sources: dict[str, set[str]], names: dict[str, str]
                 todo.discard(now)
                 here = {n: p for p, n in at.items()}
                 found[now] = {s: Seen(rev, here.get(s, s)) for s in sources[now]}
-        log.kill()
     return found
-
-
-def _tokens(stream: IO[bytes]) -> Iterator[str]:
-    """The log's NUL-ended tokens, read as they come: a commit, a status or a path."""
-    rest = b""
-    while chunk := stream.read1(1 << 16):
-        *whole, rest = (rest + chunk).split(b"\0")
-        yield from (t for t in (w.decode("utf-8", "replace").lstrip("\n") for w in whole) if t)
-    if rest.strip():
-        yield rest.decode("utf-8", "replace").strip("\n")
 
 
 def notes(root: Path, manifest: str, instances: Iterable[Instance], ctx: Context) -> list[Note]:
@@ -126,28 +115,25 @@ def notes(root: Path, manifest: str, instances: Iterable[Instance], ctx: Context
         return out
     root = root.resolve()
     files = {*sources, *(s for named in sources.values() for s in named)}
-    try:
-        head = history.at(root, "HEAD", files).texts
-        moved = history.renames(root, "HEAD")
-        prefix = history.readable(root, "HEAD")
-        edge = history.boundary(root)
-        rev = history.commit(root, "HEAD")[:SHORT]
-    except history.NoBase:  # no git, or no commit yet: nothing to be behind
+    last = git.Git(root)
+    was = {p: a.found[0] for p, a in last.get(*files).items() if a.found}
+    if not was:  # no git, no commit yet, or nothing here in one: nothing to be behind
         return out
-    now = {p: (root / p).read_text(encoding="utf-8") for p in files}
-    settled = {p: named for p, named in sources.items() if head[p] is not None and now[p] == head[p].replace("\r\n", "\n")}
-    found = last_changes(root, settled, {p: moved.get(p, p) for p in files if head[p] is not None})
+    now = {p: a.text for p, a in Files(root).get(*files).items()}
+    settled = {p: named for p, named in sources.items() if p in was and now[p] == was[p].text.replace("\r\n", "\n")}
+    found = last_changes(root, settled, {p: str(item.extra.get("was", p)) for p, item in was.items()})
+    edge, rev = git.shallow(root), last.commit()[:SHORT]
     short = sorted(p for p, seen in found.items() if any(s.rev in edge for s in seen.values()))
     if short:
         out.append(Note(manifest, f"this clone's history is too short to say whether {_count(short)} behind a file it depends on. Run `git fetch --unshallow`, then check again"))
-    pairs = [(p, s, seen) for p, named in found.items() if p not in short for s, seen in named.items() if head[s] is not None]  # one git does not hold has no change to show
-    then = events.Git(root).texts([(seen.rev, prefix + seen.path) for _, _, seen in pairs]) if pairs else []
-    changed = [(*pair, was) for pair, was in zip(pairs, then) if was is None or said(was) != said(now[pair[1]])]
+    pairs = [(p, s, seen) for p, named in found.items() if p not in short for s, seen in named.items() if s in was]  # one git does not hold has no change to show
+    then = [blob and blob[1] for blob in git.blobs(root, [f"{seen.rev}:./{seen.path}" for _, _, seen in pairs])]
+    changed = [(*pair, text) for pair, text in zip(pairs, then) if text is None or said(text) != said(now[pair[1]])]
     waits = set(_waiting(sources, {path for path, *_ in changed}))
-    for path, source, seen, was in changed:
+    for path, source, seen, text in changed:
         if (path, source) in waits:  # it may change again, so there is nothing to read yet
             continue
-        read = f"changed after this file last did. Read `git diff {seen.rev[:SHORT]}:./{seen.path} {source}`" if was is not None else "is newer than this file's last change. Read it"
+        read = f"changed after this file last did. Read `git diff {seen.rev[:SHORT]}:./{seen.path} {source}`" if text is not None else "is newer than this file's last change. Read it"
         out.append(Note(path, f"behind `{source}`, which it depends on and which {read}. Then update this file, or, if it still holds, set `{CHECKED_AT}: \"{rev}\"` in its frontmatter. Commit either one"))
     out += [Note(path, f"depends on `{source}`, which is behind or waits itself. Settle that file first") for path, source in waits]
     return out

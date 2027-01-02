@@ -5,12 +5,12 @@ import datetime
 import os
 import re
 import urllib.parse
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import adapt, parse, steps
-from .history import Base
+from .adapter import Answer, Item, Said
 from .model import ANY_KIND, RESERVED, Field, FieldType, Format, Instance, Kind, Link, Note, Role, Rule, Source, Violation, reference
 
 
@@ -60,18 +60,23 @@ class Context:
     kinds: dict[str, Kind]
     index: dict[str, dict[str, Instance]]  # kind name -> key(instance id) -> instance
     discriminator: str
-    base: Base | None = None  # the files before the change, when git can read them
+    before: Mapping[str, Answer[Item]] = field(default_factory=dict)  # path -> the file before the change
+    since: str = "HEAD"  # the commit that is, as the user named it
     targets: frozenset[str] = frozenset()  # the paths of the adapters the manifest renders for
     paths: dict[str, Instance] = field(default_factory=dict)  # path_key(instance path) -> instance, for wikilinks
 
     @classmethod
-    def of(cls, kinds: dict[str, Kind], instances: Iterable[Instance], discriminator: str, base: Base | None = None, targets: Iterable[str] = ()) -> Context:
+    def of(cls, kinds: dict[str, Kind], instances: Iterable[Instance], discriminator: str, before: Mapping[str, Answer[Item]] | None = None, since: str = "HEAD", targets: Iterable[str] = ()) -> Context:
         index: dict[str, dict[str, Instance]] = {}
         paths: dict[str, Instance] = {}
         for inst in instances:
             index.setdefault(inst.kind, {}).setdefault(key(inst.id), inst)
             paths.setdefault(path_key(inst.path), inst)
-        return cls(kinds, index, discriminator, base, frozenset(targets), paths)
+        return cls(kinds, index, discriminator, before or {}, since, frozenset(targets), paths)
+
+    def was(self, path: str) -> Answer[Item]:
+        """What a file said before the change. Not known when git holds no commit, or nobody asked."""
+        return self.before.get(path) or Answer(Said.NOT_KNOWN, why="nobody asked")
 
     def at(self, path: str) -> Instance | None:
         """The file a wikilink's path names, or its folder's index."""
@@ -114,7 +119,7 @@ def _strs(v: object) -> bool:
 
 
 TYPE_CHECKS: dict[FieldType, Callable[[object, Field], bool]] = {
-    FieldType.STRING: lambda v, f: isinstance(v, str),
+    FieldType.STRING: lambda v, f: isinstance(v, (str, int)) and not isinstance(v, bool),  # `requires: 1193` is text to whoever wrote it
     FieldType.ENUM: lambda v, f: isinstance(v, str) and v in f.values,
     FieldType.DATE: lambda v, f: type(v) is datetime.date or (isinstance(v, str) and _is_date(v)),
     FieldType.NUMBER: lambda v, f: isinstance(v, int) and not isinstance(v, bool),
@@ -336,10 +341,10 @@ def goal_delivered(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violati
     def bad(message: str, hint: str) -> Violation:
         return Violation(inst.path, "goal-delivered", message, hint)
 
-    parts, was = _parts(inst.prose), ctx.base.texts.get(inst.path) if ctx.base else None
+    parts, was = _parts(inst.prose), ctx.was(inst.path).text
     for n, r in (_parts(was) if was else {}).items():
         if n not in parts:
-            yield bad(f"part {n}, \"{r.get('part')}\", is gone since {ctx.base.rev}", "put its row back. When the owner dropped it, write `dropped: \"<their words>\"` in its `Proof`")
+            yield bad(f"part {n}, \"{r.get('part')}\", is gone since {ctx.since}", "put its row back. When the owner dropped it, write `dropped: \"<their words>\"` in its `Proof`")
     needs = {n: re.findall(r"(?:^|,)\s*#?(\d+)(?=\s*(?:,|$))", re.sub(r"answer:.*", "", r.get("needs", ""))) for n, r in parts.items()}
     for n, first in needs.items():
         for m in first:
@@ -517,16 +522,15 @@ def status_transition(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Viol
     no chain of moves explains. Its verdict is the same whether the base is one commit back or
     twenty. A new file, or one that held no known state before, has nothing to compare.
     """
-    life, base = kind.lifecycle, ctx.base
-    if life is None or base is None or base.texts.get(inst.path) is None:
+    life, text = kind.lifecycle, ctx.was(inst.path).text
+    if life is None or text is None:
         return
-    now = inst.fields.get(life.field)
-    before = _state_before(base.texts[inst.path], kind)
+    now, before = inst.fields.get(life.field), _state_before(text, kind)
     if before is None or now == before or now not in kind.field(life.field).values or now in life.reachable(before):
         return
     onward = life.next(before)
     hint = f"set `{life.field}` back to `{before}`" + (f", or move it to {' or '.join(f'`{s}`' for s in onward)}" if onward else f"; `{before}` is final")
-    yield Violation(inst.path, "status-transition", f"`{life.field}` changed from `{before}` to `{now}` since {base.rev}, and no move in the {kind.name} lifecycle leads there", hint)
+    yield Violation(inst.path, "status-transition", f"`{life.field}` changed from `{before}` to `{now}` since {ctx.since}, and no move in the {kind.name} lifecycle leads there", hint)
 
 
 APPROVAL = ("approved-by", "approved-on")
@@ -535,10 +539,10 @@ APPROVAL = ("approved-by", "approved-on")
 def approval_signed(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
     """A file that leaves its lifecycle's start names who approved it, and when. One that had left the
     start before the change keeps passing, and without a version before there is nothing to compare."""
-    life, base = kind.lifecycle, ctx.base
-    if life is None or base is None or inst.path not in base.texts:
+    life, was = kind.lifecycle, ctx.was(inst.path)
+    if life is None or was.said is Said.NOT_KNOWN:
         return
-    now, text = inst.fields.get(life.field), base.texts[inst.path]
+    now, text = inst.fields.get(life.field), was.text
     before = _state_before(text, kind) if text is not None else None
     if now not in kind.field(life.field).values or now in life.starts or before is not None and before not in life.starts:
         return
@@ -566,16 +570,16 @@ def evidence_linked(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violat
 def steps_kept(inst: Instance, kind: Kind, ctx: Context) -> Iterator[Violation]:
     """A plan keeps each step it had when its owner approved it, and ends only when each is done or
     dropped. A plan that had ended before the change keeps passing, and so does one new to the repository."""
-    life, base = kind.lifecycle, ctx.base
-    if life is None or base is None or inst.path not in base.texts:
+    life, was = kind.lifecycle, ctx.was(inst.path)
+    if life is None or was.said is Said.NOT_KNOWN:
         return
-    now, text = inst.fields.get(life.field), base.texts[inst.path]
+    now, text = inst.fields.get(life.field), was.text
     before, found = _state_before(text, kind) if text is not None else None, steps.read(inst.prose)
     if before is not None and before not in life.starts:
         have = {s.id for s in found}
         for s in steps.read(parse.parse_document(text).prose):
             if s.id not in have:
-                yield Violation(inst.path, "steps-kept", f"PR {s.id}, \"{s.subject}\", is gone since {base.rev}", "put its section back. When the owner dropped it, add `Dropped: \"<their words>\"` under its boxes")
+                yield Violation(inst.path, "steps-kept", f"PR {s.id}, \"{s.subject}\", is gone since {ctx.since}", "put its section back. When the owner dropped it, add `Dropped: \"<their words>\"` under its boxes")
     if now in kind.field(life.field).values and not life.next(now) and before not in (None, now):
         for s in found:
             if not s.settled:

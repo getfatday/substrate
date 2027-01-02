@@ -7,15 +7,17 @@ nothing checks it.
 """
 from __future__ import annotations
 
-import os
 import posixpath
 import re
-from collections.abc import Container, Iterable, Iterator, Mapping
+from collections.abc import Container, Iterable, Mapping
 from dataclasses import replace
 from pathlib import Path
 from types import MappingProxyType
 
-from . import adapt, history, parse, provenance, validate
+from . import adapt, parse, provenance, validate
+from .adapter import NoAnswer, Said
+from .files import LINK, Files, ignored
+from .git import Git
 from .model import (
     ANY_KIND,
     BUILTIN,
@@ -59,6 +61,7 @@ from .model import (
 )
 
 HOME = ".substrate/"  # Substrate's own folder in a host, as materialize.py writes it
+SUFFIXES = tuple(f.suffix for f in Format)  # of the files a kind can read
 CLAUDE = ".claude/"  # Claude's folder in a host, where define writes each kind's skill and materialize the library's
 PARSE_RULES = {parse.FrontmatterError: "frontmatter-invalid", parse.TableError: "table-invalid", parse.HeaderError: "table-invalid"}
 PARSE_HINTS = {
@@ -671,24 +674,6 @@ def load_kinds(manifest: Manifest, root: Path, texts: Mapping[str, str] = Mappin
     return loaded, list(docs.values()), out
 
 
-def walk(root: Path, ignore: list[re.Pattern[str]], suffixes: tuple[str, ...] = (Format.MARKDOWN.suffix,), broken: list[tuple[str, Path]] | None = None) -> Iterator[tuple[str, Path]]:
-    """Every file under the root with one of `suffixes`, markdown by default, that no ignore glob
-    matches, in sorted order. A symbolic link to a file that is not there has nothing to read, so
-    it is left out, and added to `broken` when that is given."""
-    for dirpath, dirnames, filenames in os.walk(root):
-        rel = Path(dirpath).relative_to(root).as_posix()
-        prefix = "" if rel == "." else rel + "/"
-        dirnames[:] = sorted(d for d in dirnames if d != ".git" and not any(rx.fullmatch(prefix + d + "/") for rx in ignore))
-        for name in sorted(filenames):
-            path = prefix + name
-            if name.endswith(suffixes) and not any(rx.fullmatch(path) for rx in ignore):
-                file = Path(dirpath, name)
-                if os.path.exists(file):  # False for a link that loops, where Path.exists may raise
-                    yield path, file
-                elif broken is not None and file.is_symlink():
-                    broken.append((path, file))
-
-
 def operations(manifest: str, kinds: Iterable[tuple[str, str]]) -> frozenset[str]:
     """The folders that hold define's operations, each ending in `/`. No file in one is an instance.
 
@@ -742,8 +727,7 @@ def binds(rx: re.Pattern[str], glob: str, path: str) -> bool:
 
 def placed(manifest: Manifest, path: str) -> bool:
     """Whether one of the manifest's collections binds `path`, or its ignore list drops it or a folder above it."""
-    folders = [path[: i + 1] for i, ch in enumerate(path) if ch == "/"]
-    return any(binds(glob_regex(c.glob), c.glob, path) for c in manifest.collections) or any(glob_regex(g).fullmatch(p) for g in manifest.ignore for p in [path, *folders])
+    return any(binds(glob_regex(c.glob), c.glob, path) for c in manifest.collections) or ignored(path, [glob_regex(g) for g in manifest.ignore])
 
 
 def bind(path: str, frontmatter: dict[str, object] | None, discriminator: str, collections: list[tuple[re.Pattern[str], Collection]]) -> Binding | None:
@@ -767,14 +751,24 @@ def scan(root: Path, manifest: Manifest, kinds: dict[str, Kind], skip: set[Path]
     instances: list[Instance] = []
     out: list[Violation] = []
     paths: list[str] = []
-    broken: list[tuple[str, Path]] = []
     all_kinds = {**BUILTIN, **kinds}
     ops = operations(display(manifest.path, root), [(n, display(p, root)) for n, p in manifest.kinds.items()])
-    for path, file in walk(root, [glob_regex(g) for g in manifest.ignore], tuple(f.suffix for f in Format), broken):
+    there = Files(root, [glob_regex(g) for g in manifest.ignore]).list(*SUFFIXES, LINK)
+    if there.said is not Said.ALL and notes is not None:
+        notes.append(Note(display(manifest.path, root), f"{there.why}. What it holds is not checked"))
+    for item in there.found:
+        path, file = item.id, root / item.id
         if file in skip or _folder(path) in ops:
             continue
         paths.append(path)
         fit = [(rx, c) for rx, c in collections if reads(kinds.get(c.kind), path)]
+        if item.type == LINK:
+            binding = bind(path, None, manifest.discriminator, fit)
+            if binding is not None:
+                matched.add(binding.collection)
+                if notes is not None:
+                    notes.append(Note(path, f"it is a symbolic link to `{item.extra['to']}`, which is not there, so it is not checked"))
+            continue
         if not path.endswith(Format.MARKDOWN.suffix):
             binding = next((Binding(path, c.kind, c) for rx, c in fit if binds(rx, c.glob, path)), None)
             if binding is not None:
@@ -811,7 +805,7 @@ def scan(root: Path, manifest: Manifest, kinds: dict[str, Kind], skip: set[Path]
         elif kind is None or kind is MANIFEST:
             out.append(Violation(path, "kind-unknown", f"`{manifest.discriminator}: {binding.kind}` names no registered kind", f"register `{binding.kind}` in the manifest, fix `{manifest.discriminator}`, or add the path to ignore"))
             continue
-        named = (doc.frontmatter or {}).get(manifest.discriminator)
+        named = None if kind.field(manifest.discriminator) else (doc.frontmatter or {}).get(manifest.discriminator)  # a field of its own names no kind
         if binding.collection and isinstance(named, str) and named != binding.kind and (named == ANY_KIND or not kind.is_a(named)):
             # The file says one kind and its folder binds it to another (D138): it is checked as the
             # folder's kind, so say the two disagree rather than check it quietly as the wrong one.
@@ -820,15 +814,6 @@ def scan(root: Path, manifest: Manifest, kinds: dict[str, Kind], skip: set[Path]
             instances.append(instance(file, root, kind, doc))
         except parse.TableError as e:
             out.append(_parse_violation(path, e))
-    for path, file in broken:
-        if file in skip or _folder(path) in ops:
-            continue
-        paths.append(path)
-        binding = bind(path, None, manifest.discriminator, [(rx, c) for rx, c in collections if reads(kinds.get(c.kind), path)])
-        if binding is not None:
-            matched.add(binding.collection)
-            if notes is not None:
-                notes.append(Note(path, f"it is a symbolic link to `{os.readlink(file)}`, which is not there, so it is not checked"))
     empty = []
     for rx, c in collections:
         if c in matched:
@@ -847,9 +832,10 @@ def scan(root: Path, manifest: Manifest, kinds: dict[str, Kind], skip: set[Path]
 def kinds_at(root: Path, manifest: Manifest, rev: str, kinds: Mapping[str, Kind] = MappingProxyType({})) -> dict[str, str]:
     """Each kind a collection bound a file to at git revision rev, as the manifest read then, with
     its first such file. A kind's format is read from `kinds`, as it is now, and is markdown for a
-    kind not there. Raises history.NoBase when git cannot read rev from the root."""
+    kind not there. Raises NoAnswer when git cannot read rev from the root."""
     rel = display(manifest.path, root)
-    text = history.at(root, rev, [rel]).texts[rel]
+    then = Git(root, rev)
+    there, text = then.list(*SUFFIXES).whole(), then.get(rel)[rel].text
     try:
         f = parse.extract(MANIFEST.fields, parse.parse_document(text or ""))
         collections = [(glob_regex(row["glob"]), row["glob"], row["kind"]) for row in f.get("collections", [])]
@@ -858,12 +844,11 @@ def kinds_at(root: Path, manifest: Manifest, rev: str, kinds: Mapping[str, Kind]
     except (parse.ParseError, ValueError, KeyError, TypeError):  # no manifest then, or one that did not load
         return {}
     out: dict[str, str] = {}
-    for path in history.files(root, rev):
-        folders = [path[: i + 1] for i, ch in enumerate(path) if ch == "/"]
-        if Format.of(path) and _folder(path) not in ops and not any(rx.fullmatch(p) for rx in ignore for p in [*folders, path]):
-            kind = next((k for rx, glob, k in collections if binds(rx, glob, path) and reads(kinds.get(k), path)), None)
+    for item in there:
+        if _folder(item.id) not in ops and not ignored(item.id, ignore):
+            kind = next((k for rx, glob, k in collections if binds(rx, glob, item.id) and reads(kinds.get(k), item.id)), None)
             if kind is not None:
-                out.setdefault(kind, path)
+                out.setdefault(kind, item.id)
     return out
 
 
@@ -875,7 +860,7 @@ def unmatched(root: Path, manifest: Manifest, empty: list[Collection], instances
     typo or a move. Otherwise the kind is new, as one is between define and its first file, and
     the collection is a note. Outside git only the files now count. Its note says so when the glob
     matches files its kind, in `kinds`, cannot read, such as `.tsv` files for a markdown kind (F1
-    of docs/parity/p8-plan.md). Raises history.NoBase when git cannot read a `rev` given here.
+    of docs/parity/p8-plan.md). Raises NoAnswer when git cannot read a `rev` given here.
     """
     have: dict[str, str] = {}
     for i in instances:
@@ -884,7 +869,7 @@ def unmatched(root: Path, manifest: Manifest, empty: list[Collection], instances
     if any(c.kind not in have for c in empty):
         try:
             had, since = kinds_at(root, manifest, base, kinds), f" or at {base}"
-        except history.NoBase:
+        except NoAnswer:
             if rev:
                 raise
     file = display(manifest.path, root)
@@ -925,8 +910,8 @@ def _unread(root: Path, manifest: Manifest, collections: list[Collection], kinds
         return {}
     out: dict[Collection, str] = {}
     globs = [(glob_regex(c.glob), c) for c in collections]
-    for path, _ in walk(root, [glob_regex(g) for g in manifest.ignore], tuple(f.suffix for f in Format)):
+    for item in Files(root, [glob_regex(g) for g in manifest.ignore]).list(*SUFFIXES).found:
         for rx, c in globs:
-            if c not in out and binds(rx, c.glob, path) and not reads(kinds[c.kind], path):
-                out[c] = path
+            if c not in out and binds(rx, c.glob, item.id) and not reads(kinds[c.kind], item.id):
+                out[c] = item.id
     return out

@@ -25,6 +25,9 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import git
+from .adapter import NoAnswer
+
 RUN_USD = 0.35  # measured on 2026-12-31: a run on one short document and its reading. A guess for anything else
 LIMIT = 900  # seconds for one session
 TOOLS = ("Read", "Write", "Edit", "Glob", "Grep", "Skill", "Bash(python3 .substrate/substrate check:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git diff:*)")
@@ -71,24 +74,16 @@ def cases(answers: Path) -> list[Case]:
     return found
 
 
-def git(cwd: Path, *args: str) -> str:
-    done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
-    if done.returncode:
-        raise TryError(f"git {args[0]}: {done.stderr.strip()[-300:]}")
-    return done.stdout
-
-
 def differing(root: Path) -> list[str]:
     """Every path whose content is not the last commit's, new and deleted files included."""
-    changed = git(root, "diff", "--name-only", "--no-renames", "-z", "HEAD") + git(root, "ls-files", "--others", "--exclude-standard", "-z")
-    return sorted(set(filter(None, changed.split("\0"))))
+    return sorted({p for e in git.Git(root).changes("HEAD").whole() for p in (e.subject, e.data.get("was", e.subject))})
 
 
 def copy(root: Path, dest: Path, kind: str, now: bool) -> Path:
     """A clone at the last commit, with the files as they are now laid over it when `now`. It has no remote to push
     to, and no answers file, so the agent under test cannot read its test."""
-    git(root, "clone", "-q", "--no-hardlinks", str(root), str(dest))
-    git(dest, "remote", "remove", "origin")
+    git.run(root, "clone", "-q", "--no-hardlinks", str(root), str(dest))
+    git.run(dest, "remote", "remove", "origin")
     for rel in differing(root) if now else ():
         source, target = root / rel, dest / rel
         if source.is_symlink() or source.is_file():
@@ -98,8 +93,8 @@ def copy(root: Path, dest: Path, kind: str, now: bool) -> Path:
         elif not source.exists():
             target.unlink(missing_ok=True)
     (dest / ".substrate" / "kinds" / kind / "answers.json").unlink(missing_ok=True)
-    git(dest, "add", "-A")
-    git(dest, "-c", "user.name=try", "-c", "user.email=try@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "--allow-empty", "-m", "Start")
+    git.run(dest, "add", "-A")
+    git.run(dest, "-c", "user.name=try", "-c", "user.email=try@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "--allow-empty", "-m", "Start")
     return dest
 
 
@@ -180,7 +175,7 @@ def run(root: Path, kind: str, found: list[Case], runs: int, most: float, worker
                 return
         try:
             held, why, cost = once(root, kind, found[n], now, kept / f"lesson-{n + 1}-{side}-{trial}.txt")
-        except TryError as e:
+        except (TryError, NoAnswer) as e:
             stop.append(e)
             return
         with lock:
@@ -217,7 +212,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         kept = Path(tempfile.mkdtemp(prefix=f"try-{args.kind}-"))
         out, spent = run(root, args.kind, found, args.runs, args.most or price * 1.5, args.jobs, sides, kept)
-    except TryError as e:
+    except (TryError, NoAnswer) as e:
         print(f"try: {e}", file=sys.stderr)
         return 2
     worse, short = False, False

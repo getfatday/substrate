@@ -46,7 +46,8 @@ import traceback
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
-from . import adapt, behind, bind, bring_in, changed, children, contradiction, enrich, githooks, guard, history, index, inherit, kindskill, parts, provenance, rendered, routes, steps, supersession, validate
+from . import adapt, behind, bind, bring_in, changed, children, contradiction, enrich, githooks, guard, index, inherit, kindskill, parts, provenance, rendered, routes, steps, supersession, validate
+from .git import Git, GitError
 from .model import ANY_KIND, BUILTIN, LIBRARY_KINDS, WORKFLOW_KINDS, Instance, Kind, Link, Manifest, Note, Violation
 
 # Each command and what it does, as `--help` and the dictionary (dictionary.py) print it.
@@ -91,15 +92,16 @@ def check(root: Path, manifest_path: Path, paths: tuple[Path, ...] = (), base: s
     Definition violations (manifest, kinds, collections) and host violations (index, budget)
     are always reported, and so are notes. Status changes, and whether a kind with an empty
     collection is new, are measured from git revision `base`, or from HEAD when git has one.
-    Raises NoPath when one of `paths` does not exist, and history.NoBase when git cannot read a
-    `base` given here.
+    Raises NoPath when one of `paths` does not exist, and GitError when git cannot read a `base`
+    given here.
     """
     root = root.resolve()
     missing = next((p for p in paths if not p.exists()), None)
     if missing:
         raise NoPath(bind.display(missing.resolve(), root))
+    then = Git(root, base or "HEAD")
     if base:  # read here, since the rules below read it only when a file or a collection needs it
-        history.readable(root, base)
+        then.commit()
     manifest, found = bind.load_manifest(manifest_path.resolve(), root)
     if manifest is None:
         return Report(tuple(sorted(found)), (), ())
@@ -111,14 +113,8 @@ def check(root: Path, manifest_path: Path, paths: tuple[Path, ...] = (), base: s
     unmatched, notes = bind.unmatched(root, manifest, [c for c in empty if (c.glob, c.kind) not in hosted], instances, base, kinds)  # a host may have no child yet
     named, unfound = validate.references(root, definitions)
     notes = [*notes, *warnings(root, manifest, kinds), *unfound]
-    staged = [i.path for i in instances if kinds.get(i.kind) and kinds[i.kind].lifecycle]
-    try:
-        before = history.at(root, base or "HEAD", staged) if staged else None
-    except history.NoBase:
-        if base:
-            raise
-        before = None
-    ctx = validate.Context.of({**BUILTIN, **kinds}, definitions + instances + targets, manifest.discriminator, before, [t.path for t in targets])
+    before = then.get(*(i.path for i in instances if kinds.get(i.kind) and kinds[i.kind].lifecycle))
+    ctx = validate.Context.of({**BUILTIN, **kinds}, definitions + instances + targets, manifest.discriminator, before, then.rev, [t.path for t in targets])
     wanted = [p.resolve() for p in paths] or [root]
 
     def under(file: str) -> bool:
@@ -166,11 +162,8 @@ def check_as(root: Path, manifest_path: Path, name: str, paths: tuple[Path, ...]
         violations += read
         checked += [inst] if inst else []
     others = [i for i in instances if i.file.resolve() not in files]
-    try:
-        before = history.at(root, "HEAD", [i.path for i in checked if i.file.resolve().is_relative_to(root)]) if kind.lifecycle else None
-    except history.NoBase:
-        before = None
-    ctx = validate.Context.of({**BUILTIN, **kinds}, definitions + others + targets + checked, manifest.discriminator, before, [t.path for t in targets])
+    before = Git(root).get(*(i.path for i in checked if kind.lifecycle and i.file.resolve().is_relative_to(root)))
+    ctx = validate.Context.of({**BUILTIN, **kinds}, definitions + others + targets + checked, manifest.discriminator, before, targets=[t.path for t in targets])
     return Report(tuple(sorted(violations + validate.validate(checked, ctx))), tuple(checked), (), manifest, kinds)
 
 
@@ -285,11 +278,8 @@ def main(argv: list[str] | None = None) -> int:
     except NoPath as e:
         print(f"substrate: {e} does not exist{' in the index' if args.staged else ''}", file=sys.stderr)
         return 2
-    except history.NoBase as e:
-        print(f"substrate: cannot read --base {args.base}: {e}", file=sys.stderr)
-        return 2
-    except githooks.NotGit as e:
-        print(f"substrate: --staged needs a git work tree: {e}", file=sys.stderr)
+    except GitError as e:
+        print(f"substrate: {f'cannot read --base {args.base}' if args.base else '--staged needs a git work tree'}: {e}", file=sys.stderr)
         return 2
     except Exception:  # exit 1 means violations, which a pre-commit hook refuses
         print(f"substrate: check failed to run:\n{traceback.format_exc()}", file=sys.stderr)

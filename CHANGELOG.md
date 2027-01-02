@@ -2,6 +2,21 @@
 
 What changed for people who use Substrate, newest first. Run `/substrate:setup` in a repository that uses Substrate to bring its files up to date.
 
+## 0.21.0
+
+### New
+
+- When you sort a repository's files into types, the draft now also says which states a file goes through, which moves between them your git history shows and how often, and which fields link to other files. You correct each one in the draft before anything is written.
+- A repository that already uses a `type:` line for something of its own can now use Substrate on those files. The draft keeps it as a field, and a type you write by hand can hold it too.
+- A text field takes a plain number, such as `requires: 1193`.
+
+### Fixed
+
+- The check says so when a folder could not be opened, and no longer passes over it in silence.
+- The check runs on a machine that has no git. It then leaves out what only git can tell.
+- An update removes a file of the checker that Substrate no longer has. The plan names it, and one you edited stays.
+- Setup shows its plan in about half the time.
+
 ## 0.20.0
 
 ### New

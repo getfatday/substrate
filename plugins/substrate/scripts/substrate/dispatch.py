@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import TextIO
 
 from . import bind, events, kindskill, parse
+from .git import GitError
 from .model import CAPS, EVENTS, Caps, Kind, Subscription
 
 MANIFEST = ".substrate/manifest.md"
@@ -357,7 +358,7 @@ def derived(host: Host, rev_range: str | None, out: TextIO = sys.stdout, err: Te
     """Emit, at depth 0 and oldest first, the event each change git history derives is."""
     try:
         log = events.derive(host.root, rev_range)
-    except events.GitError as e:
+    except GitError as e:
         raise DispatchError(str(e)) from None
     for e in log:
         kind = host.kinds.get(e.type or "")

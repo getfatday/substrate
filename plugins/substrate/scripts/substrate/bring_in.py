@@ -42,7 +42,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import bind, guard, history, parse, validate
+from . import bind, guard, parse, validate
+from .git import Git
 from .enrich import EnrichError, Host, new_id, place
 from .lint import MDLINK
 from .model import BUILTIN, Field, FieldType, Format, Instance, Kind, Source, Violation
@@ -312,12 +313,9 @@ def judge(host: Host, kind: Kind, files: Mapping[str, str]) -> dict[str, list[Vi
         inst, violations = bind.read(host.root / path, host.root, kind, text)
         found[path] = list(violations)
         instances += [inst] if inst else []
-    try:
-        base = history.at(host.root, "HEAD", files) if kind.lifecycle and files else None
-    except history.NoBase:
-        base = None
+    before = Git(host.root).get(*files) if kind.lifecycle else {}
     others = [i for i in host.linkable if i.path not in files]
-    ctx = validate.Context.of({**BUILTIN, **host.kinds}, [*others, *instances], host.manifest.discriminator, base)
+    ctx = validate.Context.of({**BUILTIN, **host.kinds}, [*others, *instances], host.manifest.discriminator, before)
     for v in validate.validate(instances, ctx):
         found[v.file].append(v)
     return found

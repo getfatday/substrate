@@ -100,7 +100,8 @@ class Step:
 
     @property
     def needs(self) -> tuple[str, ...]:
-        return tuple(name for name, pattern in CAPABILITIES if pattern.search(self.head))
+        head = self.head
+        return tuple(name for name, pattern in CAPABILITIES if pattern.search(head))
 
 
 def steps(prose: str) -> list[Step]:
@@ -213,6 +214,12 @@ class Adapter:
         return f"Skipped in {self.harness}: {gap.step.title}. {reason}{'' if reason.endswith('.') else '.'}"
 
     @cached_property
+    def _rows(self) -> tuple[list[Name], frozenset[str]]:
+        """The rows for this tier, its own after those for both, and the files that have rows of their own."""
+        rows = sorted((n for n in self.names if n.tier in ("", self.tier)), key=lambda n: bool(n.tier))
+        return rows, frozenset(n.file for n in rows if n.file)
+
+    @cached_property
     def _mappings(self) -> dict[str, tuple[re.Pattern[str], dict[str, str]] | None]:
         """Each file's mapping, built on first use. "" holds the rows for every file."""
         return {}
@@ -221,8 +228,8 @@ class Adapter:
         """The rows for the file at `path` in this tier, longest first, so a name inside a longer
         one never wins. A row for the file wins over one for every file, and then a row for the
         tier over one for both."""
-        rows = sorted((n for n in self.names if n.tier in ("", self.tier)), key=lambda n: bool(n.tier))
-        own = any(n.file == path for n in rows) if path else False
+        rows, files = self._rows
+        own = path in files
         key = path if own else ""
         if key not in self._mappings:
             table = {n.library: n.harness for n in rows if not n.file} | {n.library: n.harness for n in rows if own and n.file == path}

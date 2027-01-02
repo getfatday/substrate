@@ -21,7 +21,10 @@ from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
 
-from . import behind, bind, dispatch, githooks, graph, history, index, kindskill, parse, parts, provenance, validate
+from . import behind, bind, dispatch, githooks, graph, index, kindskill, parse, parts, provenance, validate
+from .adapter import NoAnswer
+from .files import Files
+from .git import Git
 from .model import BUILTIN, TEXT_KINDS, HookKind, Kind, Manifest, Note, Violation
 
 
@@ -86,31 +89,29 @@ class Seen:
 
 def changes(now: State, rev: str) -> Iterator[Seen]:
     """Each thing that differs from `rev`."""
-    moved = history.renames(now.root, rev)
-    paths = history.differ(now.root, rev)
+    told = {e.subject: e for e in Git(now.root).changes(rev).whole() if e.type == "gone" or e.subject in now.graph.things}
+    then, at_hand = Git(now.root, rev).get(*told), Files(now.root).get(*told)
     here = {i.path: i for i in now.report.instances}
     kinds = now.report.kinds
-    found = [p for p in paths if p in now.graph.things]
-    gone = {p for p in paths if not (now.root / p).is_file()} - set(moved.values())
-    base = history.at(now.root, rev, [*found, *gone]).texts
-    for p in sorted([*found, *gone]):
-        if p in gone:
-            kind_name = _bound(now.report.manifest, kinds, p, base[p]) if base[p] is not None else None
+    for p, event in told.items():
+        said = then[p].text
+        if event.type == "gone":
+            kind_name = _bound(now.report.manifest, kinds, p, said) if said is not None else None
             if kind_name or now.graph.to(p):
-                yield Seen(Change(p, kind_name or "file", "gone"), base[p] or "")
+                yield Seen(Change(p, kind_name or "file", "gone"), said or "")
             continue
         thing, kind = now.graph.things[p], kinds.get(here[p].kind) if p in here else None
-        if base[p] is None:
+        if said is None:
             yield Seen(Change(p, thing.type, "new"), "", "", thing.state)
             continue
-        old, _ = bind.read(now.root / p, now.root, kind, base[p]) if kind and kind.lifecycle else (None, [])
-        before = _state(kind, old)
+        old, _ = bind.read(now.root / p, now.root, kind, said) if kind and kind.lifecycle else (None, [])
+        before, was = _state(kind, old), str(event.data.get("was", ""))
         if before != thing.state and before:
-            yield Seen(Change(p, thing.type, f"{before} -> {thing.state or 'no state'}", moved.get(p, "")), base[p], before, thing.state)
-        elif behind.said(base[p]) != behind.said((now.root / p).read_text(encoding="utf-8")):
-            yield Seen(Change(p, thing.type, "edited", moved.get(p, "")), base[p], before, thing.state)
-        elif p in moved:
-            yield Seen(Change(p, thing.type, "moved", moved[p]), base[p], before, thing.state)
+            yield Seen(Change(p, thing.type, f"{before} -> {thing.state or 'no state'}", was), said, before, thing.state)
+        elif behind.said(said) != behind.said(at_hand[p].text):
+            yield Seen(Change(p, thing.type, "edited", was), said, before, thing.state)
+        elif was:
+            yield Seen(Change(p, thing.type, "moved", was), said, before, thing.state)
 
 
 def broken(now: State, found: Iterable[Seen]) -> Iterator[Next]:
@@ -139,7 +140,7 @@ def at_hand(root: Path, manifest: Path, report: object, rev: str) -> tuple[list[
     now = State(root, manifest, report, graph.of(root, report))
     try:
         found = list(dict.fromkeys(follows(now, changes(now, rev))))
-    except history.NoBase:
+    except NoAnswer:
         return [], []
     return ([Violation(n.path, "link-unresolved", n.why, n.do) for n in found if n.broken],
             [Note(n.path, f"{n.why}. Next: {n.do}") for n in found if not n.broken])
@@ -223,7 +224,7 @@ def main(argv: list[str]) -> int:
                 out = run(tree, tree / manifest.relative_to(root))
         else:
             out = run(root, manifest)
-    except (history.NoBase, githooks.NotGit) as e:
+    except NoAnswer as e:
         print(f"substrate changed: {e}", file=sys.stderr)
         return 2
     if out is None:

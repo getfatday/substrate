@@ -415,7 +415,7 @@ def _library_as_held(ours: list[Held], manifest: materialize.Manifest | None, na
 def _gone(h: Held, a: Artifact | None, companions: set[str], library: bool, routers: dict[str, str], kinds: set[str] | None, homes: tuple[str, ...] = (kindskill.HOME,)) -> str:
     """Why the source's version of a held artifact is no file at all, or empty when it is not gone.
 
-    An agent or a router goes with the rendered library, a harness's library and router go when the
+    A module of the checker goes when a newer checker has none of that name. An agent or a router goes with the rendered library, a harness's library and router go when the
     manifest no longer targets it, a router moves when the host's name changes (`routers` holds where
     each goes now, by the folder its harness reads skills from), and a kind's skill goes when its kind lists no triggers.
     `kinds` are the kinds the host's manifest registers, None when it does not load: then no
@@ -428,6 +428,8 @@ def _gone(h: Held, a: Artifact | None, companions: set[str], library: bool, rout
         if kinds is not None and home not in homes:
             return f"the manifest no longer targets the harness that reads {home}/"
         return "its kind lists no triggers" if kinds is not None and _kind(h) in kinds else ""
+    if PurePosixPath(h.entry).parent.as_posix() == materialize.CHECKER_HOME:
+        return "the checker no longer has this module"
     if h.entry in companions and not library:
         return "it came with the rendered library, which the host no longer holds"
     if h.entry.startswith(materialize.LIBRARY_HOME + "/") and library and kinds is not None and h.stamp.source in materialize.LIBRARY_SOURCES:
